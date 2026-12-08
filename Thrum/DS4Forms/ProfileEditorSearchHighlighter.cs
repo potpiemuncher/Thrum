@@ -56,7 +56,6 @@ namespace DS4WinWPF.DS4Forms
             public SearchHighlightAdorner(UIElement adornedElement)
                 : base(adornedElement)
             {
-                IsHitTestVisible = false;
                 border = new Border
                 {
                     BorderThickness = new Thickness(2),
@@ -69,9 +68,12 @@ namespace DS4WinWPF.DS4Forms
                 border.SetResourceReference(Border.BackgroundProperty,
                     "NavigationSelectionColor");
                 visuals = new VisualCollection(this) { border };
+                // Set only after visuals exists: changing IsHitTestVisible
+                // makes WPF walk this adorner's visual children.
+                IsHitTestVisible = false;
             }
 
-            protected override int VisualChildrenCount => visuals.Count;
+            protected override int VisualChildrenCount => visuals?.Count ?? 0;
 
             protected override Visual GetVisualChild(int index) =>
                 visuals[index];

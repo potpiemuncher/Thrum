@@ -96,7 +96,7 @@ jobs:
 
       - name: Upload ${{ matrix.platform }} artifact
         id: upload
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: Thrum_${{ env.VERSION }}_${{ matrix.platform }}
           path: .\bin\${{ matrix.platform }}\Release\artifact
@@ -108,7 +108,7 @@ jobs:
 
       - name: Upload ${{ matrix.platform }} installer
         id: upload-installer
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: Thrum_${{ env.VERSION }}_${{ matrix.platform }}_setup
           path: .\bin\${{ matrix.platform }}\Release\installer\*.exe

@@ -2331,6 +2331,8 @@ namespace DS4Windows
                         $"speakerWriteFailures={device.BluetoothCombinedSpeakerWriteFailures} " +
                         $"hapticsPairedWrites={device.BluetoothCombinedHapticsPairedWrites} " +
                         $"speakerFallbackWrites={device.BluetoothCombinedSpeakerFallbackWrites} " +
+                        $"hapticsStateWrites={device.BluetoothCombinedHapticsStateWrites} " +
+                        $"hapticsStateAudible={device.BluetoothCombinedHapticsStateAudibleWrites} " +
                         $"status={device.LastBluetoothHapticsWriteStatus}",
                         false);
                 }

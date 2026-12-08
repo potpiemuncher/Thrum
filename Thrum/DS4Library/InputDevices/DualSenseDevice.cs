@@ -479,6 +479,10 @@ namespace DS4Windows.InputDevices
         private long bluetoothSpeakerClockNextClaim;
         private long bluetoothCombinedHapticsPairedWrites;
         private long bluetoothCombinedSpeakerFallbackWrites;
+        // Diagnostics only: game haptics reports accepted for the control
+        // lane (no speaker frame), and how many carried a varying signal.
+        private long bluetoothCombinedHapticsStateWrites;
+        private long bluetoothCombinedHapticsStateAudibleWrites;
         private int bluetoothCombinedOutputTransportEnabled;
         private int bluetoothOutputTransportStopping;
         private int bluetoothMicrophoneStreamingRequested;
@@ -514,6 +518,10 @@ namespace DS4Windows.InputDevices
             Interlocked.Read(ref bluetoothCombinedHapticsPairedWrites);
         public long BluetoothCombinedSpeakerFallbackWrites =>
             Interlocked.Read(ref bluetoothCombinedSpeakerFallbackWrites);
+        public long BluetoothCombinedHapticsStateWrites =>
+            Interlocked.Read(ref bluetoothCombinedHapticsStateWrites);
+        public long BluetoothCombinedHapticsStateAudibleWrites =>
+            Interlocked.Read(ref bluetoothCombinedHapticsStateAudibleWrites);
         public int PendingBluetoothSpeakerFrames
         {
             get
@@ -3272,6 +3280,36 @@ namespace DS4Windows.InputDevices
                     BluetoothCombinedHapticsDataLength;
         }
 
+        /// <summary>
+        /// True when the haptics block of a combined 0x36 report carries a
+        /// signal the actuators can play. Diagnostics only. Silence is a
+        /// constant sample value (zeroed reports use 0x00, Thrum's own
+        /// streamer 0x80), so any variation across the block counts as signal.
+        /// </summary>
+        internal static bool HasBluetoothCombinedHapticsSignal(byte[] report)
+        {
+            if (report == null || report.Length <
+                BluetoothCombinedHapticsDataOffset +
+                    BluetoothCombinedHapticsDataLength)
+            {
+                return false;
+            }
+
+            byte first = report[BluetoothCombinedHapticsDataOffset];
+            int end = BluetoothCombinedHapticsDataOffset +
+                BluetoothCombinedHapticsDataLength;
+            for (int index = BluetoothCombinedHapticsDataOffset + 1;
+                index < end; index++)
+            {
+                if (report[index] != first)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         internal static bool HasBluetoothHapticsStreamerSpeakerFrame(
             byte[] report)
         {
@@ -3879,6 +3917,13 @@ namespace DS4Windows.InputDevices
                 if (includeHaptics)
                 {
                     MarkBluetoothCombinedHapticsSubmitted(hapticsGeneration);
+                    Interlocked.Increment(
+                        ref bluetoothCombinedHapticsStateWrites);
+                    if (HasBluetoothCombinedHapticsSignal(combined))
+                    {
+                        Interlocked.Increment(
+                            ref bluetoothCombinedHapticsStateAudibleWrites);
+                    }
                 }
 
                 if (waitForCompletion)

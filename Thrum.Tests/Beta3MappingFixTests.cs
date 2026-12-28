@@ -18,9 +18,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using DS4Windows;
+using DS4Windows.DS4Control;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace DS4WindowsTests
@@ -181,6 +185,122 @@ namespace DS4WindowsTests
                 return output.Kbm.Events.Contains("down 65");
             }, 2000), "the action never fired");
         }
+
+        private static SpecialAction KeyAction(string name, string trigger, string unload,
+            string unloadStyle = "Press") =>
+            new SpecialAction(name, trigger, "Key", "65", 0, $"{unloadStyle}\n{unload}");
+
+        [TestMethod]
+        public void KeyActionHoldsItsKeyUntilTheUnloadTriggerEveryTime()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            pad.AddAction(KeyAction("hold", "Cross", "Circle"));
+
+            for (int round = 1; round <= 2; round++)
+            {
+                pad.Hold(3, state => state.Cross = true);
+                pad.Hold(3);
+                Assert.AreEqual("down 65", output.Kbm.Events.Last(), $"round {round}");
+                pad.Hold(3, state => state.Circle = true);
+                pad.Hold(3);
+                Assert.AreEqual("up 65", output.Kbm.Events.Last(), $"round {round}");
+                Assert.AreEqual(round * 2, output.Kbm.Events.Length);
+            }
+        }
+
+        [TestMethod]
+        public void KeyActionCanUseOneButtonForBothTriggers()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            pad.AddAction(KeyAction("toggle", "Cross", "Cross"));
+
+            for (int i = 0; i < 3; i++)
+            {
+                pad.Hold(3, state => state.Cross = true);
+                pad.Hold(3);
+            }
+
+            CollectionAssert.AreEqual(new[] { "down 65", "up 65", "down 65" },
+                output.Kbm.Events);
+        }
+
+        [TestMethod]
+        public void KeyActionUnloadedOnReleaseWorksMoreThanOnce()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            pad.AddAction(KeyAction("whileHeld", "Cross", "Cross", "Release"));
+
+            for (int i = 0; i < 2; i++)
+            {
+                pad.Hold(3, state => state.Cross = true);
+                pad.Hold(3);
+            }
+
+            CollectionAssert.AreEqual(new[] { "down 65", "up 65", "down 65", "up 65" },
+                output.Kbm.Events);
+        }
+
+        [TestMethod]
+        public void KeyActionIsReleasedOnProfileSwitchDisconnectAndStop()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            pad.AddAction(KeyAction("hold", "Cross", "Circle"));
+
+            pad.Hold(2, state => state.Cross = true);
+            // All three end in this call.
+            Mapping.ReleaseSyntheticState(pad.Slot);
+            pad.Hold(2, state => state.Cross = true);
+            CollectionAssert.AreEqual(new[] { "down 65", "up 65" }, output.Kbm.Events,
+                "released once, and not pressed again by the trigger that is still held");
+
+            pad.Hold(1);
+            pad.Hold(1, state => state.Cross = true);
+            Assert.AreEqual("down 65", output.Kbm.Events.Last());
+        }
+
+        [DataTestMethod]
+        [DataRow("Press\nCircle")]
+        [DataRow("")]
+        public void KeyActionUsesTheKeyCodeOfTheOutputDriver(string unload)
+        {
+            using var output = new RecordingOutput(new TranslatingMapping());
+            using var pad = new MappedPad(5);
+            pad.AddAction(new SpecialAction("key", "Cross", "Key", "65", 0, unload));
+
+            pad.Hold(2, state => state.Cross = true);
+            pad.Hold(1);
+            pad.Hold(1, state => state.Circle = true);
+            uint native = 65 | TranslatingMapping.HighBit;
+            CollectionAssert.AreEqual(new[] { $"down {native}", $"up {native}" },
+                output.Kbm.Events);
+        }
+
+        private sealed class TranslatingMapping : SendInputMapping
+        {
+            // FakerInput media keys sit this high.
+            public const uint HighBit = 1u << 31;
+            public override uint GetRealEventKey(uint winVkKey) => winVkKey | HighBit;
+        }
+
+        [TestMethod]
+        public void KeyActionLeavesOtherActionsWithAnUnloadTriggerAlone()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            pad.AddAction(KeyAction("first", "Cross", "Circle"));
+            pad.AddAction(new SpecialAction("second", "Square", "Key", "66", 0, "Press\nTriangle"));
+            Mapping.untriggerindex[pad.Slot] = 7;
+
+            pad.Hold(2, state => state.Cross = true);
+            pad.Hold(2, state => state.Square = true);
+            CollectionAssert.AreEqual(new[] { "down 65", "down 66" }, output.Kbm.Events);
+            Assert.AreEqual(7, Mapping.untriggerindex[pad.Slot],
+                "a profile that is still waiting for its own unload trigger");
+        }
     }
 
     /// <summary>
@@ -194,6 +314,7 @@ namespace DS4WindowsTests
 
         public int Slot { get; }
         public DS4State Mapped { get; private set; } = new DS4State();
+        public ControlService Service { get; set; }
 
         public MappedPad(int slot)
         {
@@ -251,7 +372,7 @@ namespace DS4WindowsTests
                 var state = new DS4State();
                 press?.Invoke(state);
                 Mapped = new DS4State();
-                Mapping.MapCustom(Slot, state, Mapped, new DS4StateExposed(state), mouse, null);
+                Mapping.MapCustom(Slot, state, Mapped, new DS4StateExposed(state), mouse, Service);
                 Mapping.Commit(Slot);
             }
         }

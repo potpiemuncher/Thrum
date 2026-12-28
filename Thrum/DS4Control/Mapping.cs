@@ -85,6 +85,31 @@ namespace DS4Windows
         public class ActionState
         {
             public bool[] dev = new bool[Global.MAX_DS4_CONTROLLER_COUNT];
+
+            // "Press a key" actions with an unload trigger: is the key held, and
+            // was the unload trigger active on the last report.
+            internal readonly bool[] keyHeld = new bool[Global.MAX_DS4_CONTROLLER_COUNT];
+            private readonly bool[] unloadWasActive = new bool[Global.MAX_DS4_CONTROLLER_COUNT];
+
+            /// <summary>
+            /// Decides if such a key is held on this report. The unload trigger
+            /// has to become active again after the key went down, so it may share
+            /// buttons with the trigger or even be the same.
+            /// </summary>
+            internal bool UpdateKeyLatch(int device, bool triggered, bool unloadTriggered)
+            {
+                if (keyHeld[device])
+                {
+                    keyHeld[device] = !unloadTriggered || unloadWasActive[device];
+                }
+                else
+                {
+                    keyHeld[device] = triggered && !dev[device];
+                }
+
+                unloadWasActive[device] = unloadTriggered;
+                return keyHeld[device];
+            }
         }
 
         struct ControlToXInput
@@ -1210,6 +1235,8 @@ namespace DS4Windows
                 return;
             }
 
+            ForgetHeldActionKeys(device);
+
             SyntheticState state = deviceState[device];
             syncStateLock.EnterWriteLock();
             try
@@ -1318,6 +1345,21 @@ namespace DS4Windows
             }
 
             outputKBMHandler.Sync();
+        }
+
+        private static void ForgetHeldActionKeys(int device)
+        {
+            try
+            {
+                for (int i = 0; i < actionDone.Count; i++)
+                {
+                    actionDone[i].keyHeld[device] = false;
+                }
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                // The list was rebuilt meanwhile. New entries hold nothing.
+            }
         }
 
         private static void ReleaseClick(ref int globalCount, int myCount,
@@ -4415,6 +4457,11 @@ namespace DS4Windows
                                 }
                             }
                             if (action.pressRelease) utriggeractivated = !utriggeractivated;
+
+                            if (actionDone[index].UpdateKeyLatch(device, triggeractivated, utriggeractivated))
+                            {
+                                HoldActionKey(device, action, false);
+                            }
                         }
 
                         bool actionFound = false;
@@ -4608,32 +4655,11 @@ namespace DS4Windows
                             {
                                 actionFound = true;
 
-                                if (uTriggerCount == 0 || (uTriggerCount > 0 && untriggerindex[device] == -1 && !actionDone[index].dev[device]))
+                                // With an unload trigger UpdateKeyLatch above decides
+                                actionDone[index].dev[device] = true;
+                                if (uTriggerCount == 0)
                                 {
-                                    actionDone[index].dev[device] = true;
-                                    untriggerindex[device] = index;
-                                    ushort key;
-                                    ushort.TryParse(action.details, out key);
-                                    if (uTriggerCount == 0)
-                                    {
-                                        SyntheticState.KeyPresses kp;
-                                        if (!deviceState[device].keyPresses.TryGetValue(key, out kp))
-                                        {
-                                            deviceState[device].keyPresses[key] = kp = new SyntheticState.KeyPresses();
-                                            deviceState[device].nativeKeyAlias[key] = (ushort)Global.outputKBMMapping.GetRealEventKey(key);
-                                        }
-
-                                        if (action.keyType.HasFlag(DS4KeyType.ScanCode))
-                                            kp.current.scanCodeCount++;
-                                        else
-                                            kp.current.vkCount++;
-
-                                        kp.current.repeatCount++;
-                                    }
-                                    else if (action.keyType.HasFlag(DS4KeyType.ScanCode))
-                                        outputKBMHandler.PerformKeyPressAlt(key);
-                                    else
-                                        outputKBMHandler.PerformKeyPress(key);
+                                    HoldActionKey(device, action, true);
                                 }
                             }
                             else if (action.typeID == SpecialAction.ActionTypeId.DisconnectBT)
@@ -4771,23 +4797,7 @@ namespace DS4Windows
 
                         if (!actionFound)
                         {
-                            if (uTriggerCount > 0 && utriggeractivated && action.typeID == SpecialAction.ActionTypeId.Key)
-                            {
-                                actionFound = true;
-
-                                if (untriggerindex[device] > -1 && !actionDone[index].dev[device])
-                                {
-                                    actionDone[index].dev[device] = true;
-                                    untriggerindex[device] = -1;
-                                    ushort key;
-                                    ushort.TryParse(action.details, out key);
-                                    if (action.keyType.HasFlag(DS4KeyType.ScanCode))
-                                        outputKBMHandler.PerformKeyReleaseAlt(key);
-                                    else
-                                        outputKBMHandler.PerformKeyRelease(key);
-                                }
-                            }
-                            else if (action.typeID == SpecialAction.ActionTypeId.XboxGameDVR || action.typeID == SpecialAction.ActionTypeId.MultiAction)
+                            if (action.typeID == SpecialAction.ActionTypeId.XboxGameDVR || action.typeID == SpecialAction.ActionTypeId.MultiAction)
                             {
                                 actionFound = true;
 
@@ -4950,9 +4960,9 @@ namespace DS4Windows
             {
                 SpecialAction action = untriggeraction[device];
                 int index = untriggerindex[device];
-                // A Key special action's untrigger resets the shared index to -1
-                // while a profile untrigger is still pending; actionDone[-1]
-                // here escaped this async void method and ended the process.
+                // The UI can rebuild the action list while a profile untrigger is
+                // still pending; an index outside the list here escaped this
+                // async void method and ended the process.
                 if (index < 0 || index >= actionDone.Count)
                 {
                     return;
@@ -5039,6 +5049,31 @@ namespace DS4Windows
                     actionDone[index].dev[device] = false;
                 }
             }
+        }
+
+        /// <summary>
+        /// Counts the key of a "Press a key" action as pressed for this report.
+        /// Commit then presses and releases it like the key of any other binding,
+        /// and a profile switch, disconnect or Stop lets go of it too.
+        /// </summary>
+        private static void HoldActionKey(int device, SpecialAction action, bool repeat)
+        {
+            ushort.TryParse(action.details, out ushort key);
+            SyntheticState state = deviceState[device];
+            if (!state.keyPresses.TryGetValue(key, out SyntheticState.KeyPresses kp))
+            {
+                state.keyPresses[key] = kp = new SyntheticState.KeyPresses();
+                // Not cut down to 16 bits: FakerInput media keys use higher ones
+                state.nativeKeyAlias[key] = Global.outputKBMMapping.GetRealEventKey(key);
+            }
+
+            if (action.keyType.HasFlag(DS4KeyType.ScanCode))
+                kp.current.scanCodeCount++;
+            else
+                kp.current.vkCount++;
+
+            if (repeat)
+                kp.current.repeatCount++;
         }
 
         private static void ReleaseActionKeys(SpecialAction action, int device)

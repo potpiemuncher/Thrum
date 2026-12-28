@@ -20,6 +20,30 @@ release_marker_name = "Thrum.release"
 
 required_package_root_files = ("NOTICE.txt", "COPYING")
 
+manifest_name = ".thrum-managed-files.txt"
+renamed_dir = target_dir.parent / "Thrum"
+
+
+def check_staging_folders():
+    """Stops before anything is changed if a folder is not what it should be.
+
+    The publish output is renamed to "Thrum" beside itself, and what is there
+    is deleted first. Beside the repository's own files that is the source
+    code.
+    """
+    if not (target_dir / "Thrum.dll").is_file():
+        sys.exit(f"{target_dir} has no Thrum.dll, so it is not a publish output.")
+
+    if os.path.lexists(renamed_dir) and (
+            renamed_dir.is_symlink() or
+            not (renamed_dir / manifest_name).is_file() or
+            os.path.samefile(renamed_dir, target_dir)):
+        sys.exit(
+            f"{renamed_dir} is in the way and is not an earlier package. "
+            "Nothing was changed. Publish into another folder, for example "
+            r"bin\x64\Release\output.")
+
+
 def copy_required_package_root_files():
     for file_name in required_package_root_files:
         source_path = repo_dir / file_name
@@ -32,7 +56,7 @@ def copy_required_package_root_files():
 
 def verify_release_archive(archive_path):
     archive_root = "Thrum/"
-    manifest_entry = archive_root + ".thrum-managed-files.txt"
+    manifest_entry = archive_root + manifest_name
     expected_archive_entries = {
         archive_root + file_name
         for file_name in required_package_root_files
@@ -55,6 +79,17 @@ def verify_release_archive(archive_path):
             for line in archive.read(manifest_entry).decode("utf-8").splitlines()
             if line.strip()
         }
+        # Exactly the package: nothing that happened to lie beside it.
+        expected_files = {archive_root + name for name in managed_files}
+        expected_files.add(manifest_entry)
+        packaged_files = {
+            entry for entry in archive_entries if not entry.endswith("/")
+        }
+        if packaged_files != expected_files:
+            raise RuntimeError(
+                "Release archive and managed-files manifest differ: " +
+                ", ".join(sorted(packaged_files ^ expected_files)))
+
         missing_managed_files = sorted(
             set(required_package_root_files) - managed_files)
         if missing_managed_files:
@@ -73,6 +108,8 @@ def verify_release_archive(archive_path):
                     f"{marker_entry} says '{packaged_tag}', expected "
                     f"'{release_tag}'")
 
+
+check_staging_folders()
 
 # move l18n assemblies to a separate directory
 lang_dir = target_dir / "Lang"
@@ -108,10 +145,9 @@ if release_tag:
     (target_dir / release_marker_name).write_text(
         release_tag + "\n", encoding="utf-8")
 
-# Record every file owned by this package. DS4Updater uses this manifest on the
-# next update to remove package files that no longer ship, without touching
+# Record every file owned by this package. The installer uses this manifest on
+# the next update to remove package files that no longer ship, without touching
 # profiles, settings, plugins, or other user-created content.
-manifest_name = ".thrum-managed-files.txt"
 manifest_path = target_dir / manifest_name
 managed_files = sorted(
     file.relative_to(target_dir).as_posix()
@@ -128,7 +164,6 @@ with open(newest_txt, 'w') as file:
 
 
 # rename target dir (net10.0-windows) to Thrum
-renamed_dir = target_dir.parent / "Thrum"
 if renamed_dir.exists():
     shutil.rmtree(renamed_dir)
 
@@ -141,7 +176,8 @@ target_zip_path = target_dir.parent / f"{zip_name}.zip"
 if target_zip_path.exists():
     os.remove(target_zip_path)
 
-zip_dir = shutil.make_archive(zip_name, "zip", target_dir.parent)
+zip_dir = shutil.make_archive(
+    zip_name, "zip", target_dir.parent, renamed_dir.name)
 
 # move the zip to the build directory
 shutil.move(zip_dir, target_zip_path)

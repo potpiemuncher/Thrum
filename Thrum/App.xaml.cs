@@ -319,7 +319,10 @@ namespace DS4WinWPF
             if (firstRun)
             {
                 logger.Info("No config found. Creating default config");
-                AttemptSave();
+                if (!AttemptSave())
+                {
+                    return;
+                }
 
                 // First run is inferred from a marker file, so it can also be
                 // true over surviving settings (marker deleted, or present in
@@ -723,7 +726,7 @@ namespace DS4WinWPF
                 Directory.CreateDirectory(DS4Windows.Global.appdatapath + @"\Logs\");
                 //Directory.CreateDirectory(DS4Windows.Global.appdatapath + @"\Macros\");
             }
-            catch (UnauthorizedAccessException)
+            catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
             {
                 result = false;
             }
@@ -752,29 +755,28 @@ namespace DS4WinWPF
             }
         }
 
-        private void AttemptSave()
+        /// <returns>False when the settings cannot be written. The app is closing
+        /// then and startup must stop: it used to go on without a settings folder
+        /// and crash.</returns>
+        private bool AttemptSave()
         {
             if (!DS4Windows.Global.Save()) //if can't write to file
             {
-                if (MessageBox.Show("Cannot write at current location\nCopy Settings to appdata?", DS4Windows.ProductInfo.ProductName,
+                if (string.Equals(DS4Windows.Global.appdatapath,
+                    DS4Windows.Global.appDataPpath, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Already the folder a copy would go to.
+                    MessageBox.Show($"{DS4Windows.ProductInfo.ProductName} cannot save its settings in {DS4Windows.Global.appdatapath}. Check that the folder is not read-only and that no other program is using Profiles.xml there. {DS4Windows.ProductInfo.ProductName} will now close.",
+                        DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                else if (MessageBox.Show("Cannot write at current location\nCopy Settings to appdata?", DS4Windows.ProductInfo.ProductName,
                     MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
                 {
-                    try
-                    {
-                        Directory.CreateDirectory(DS4Windows.Global.appDataPpath);
-                        File.Copy(DS4Windows.Global.exedirpath + "\\Profiles.xml",
-                            DS4Windows.Global.appDataPpath + "\\Profiles.xml");
-                        File.Copy(DS4Windows.Global.exedirpath + "\\Auto Profiles.xml",
-                            DS4Windows.Global.appDataPpath + "\\Auto Profiles.xml");
-                        Directory.CreateDirectory(DS4Windows.Global.appDataPpath + "\\Profiles");
-                        foreach (string s in Directory.GetFiles(DS4Windows.Global.exedirpath + "\\Profiles"))
-                        {
-                            File.Copy(s, DS4Windows.Global.appDataPpath + "\\Profiles\\" + Path.GetFileName(s));
-                        }
-                    }
-                    catch { }
-                    MessageBox.Show($"Copy complete, please relaunch {DS4Windows.ProductInfo.ProductName} and remove settings from Program Directory",
-                        DS4Windows.ProductInfo.ProductName);
+                    bool copied = DS4Windows.UnwritableSettingsCopy.Run(
+                        DS4Windows.Global.exedirpath, DS4Windows.Global.appDataPpath,
+                        out string message);
+                    MessageBox.Show(message, DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK,
+                        copied ? MessageBoxImage.Information : MessageBoxImage.Warning);
                 }
                 else
                 {
@@ -782,11 +784,12 @@ namespace DS4WinWPF
                         DS4Windows.ProductInfo.ProductName);
                 }
 
-                DS4Windows.Global.appdatapath = null;
                 skipSave = true;
                 Current.Shutdown();
-                return;
+                return false;
             }
+
+            return true;
         }
 
         private void CheckOptions(ArgumentParser parser)

@@ -110,4 +110,62 @@ public class FirstRunStorageTests
         Assert.AreEqual(1, files.CannotDeleteMessages);
         Assert.IsFalse(File.Exists(Path.Combine(program, "Auto Profiles.xml")));
     }
+
+    [TestMethod]
+    public void CopyingEverySettingsFileIsReportedAsDone()
+    {
+        string[] names = { "Profiles.xml", "Auto Profiles.xml", "Actions.xml", "LinkedProfiles.xml",
+            "ControllerConfigs.xml", "OutputSlots.xml", "Profiles\\Game.xml" };
+        foreach (string name in names)
+        {
+            Write(program, name, name);
+        }
+
+        Assert.IsTrue(UnwritableSettingsCopy.Run(program, userData, out string message));
+
+        StringAssert.Contains(message, "were copied to " + userData);
+        foreach (string name in names)
+        {
+            Assert.AreEqual(name, File.ReadAllText(Path.Combine(userData, name)));
+            Assert.IsTrue(File.Exists(Path.Combine(program, name)));
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ACopyThatIsNotCompleteSaysSoAndKeepsBothSides(bool locked)
+    {
+        Write(program, "Profiles.xml", "mine");
+        Write(program, "Profiles\\Game.xml", "mine");
+        if (!locked)
+        {
+            Write(userData, "Profiles.xml", "other");
+        }
+
+        string message;
+        using (locked ? new FileStream(Path.Combine(program, "Profiles.xml"), FileMode.Open,
+            FileAccess.ReadWrite, FileShare.None) : null)
+        {
+            Assert.IsFalse(UnwritableSettingsCopy.Run(program, userData, out message));
+        }
+
+        StringAssert.Contains(message, "Not all settings were copied");
+        StringAssert.Contains(message, "Do not delete anything");
+        StringAssert.Contains(message, "\nProfiles.xml: ");
+        Assert.IsFalse(message.Contains("Game.xml"), "Only what failed is listed");
+        Assert.AreEqual("mine", File.ReadAllText(Path.Combine(program, "Profiles.xml")));
+        Assert.AreEqual("mine", File.ReadAllText(Path.Combine(userData, "Profiles\\Game.xml")));
+        if (!locked)
+        {
+            Assert.AreEqual("other", File.ReadAllText(Path.Combine(userData, "Profiles.xml")));
+        }
+    }
+
+    [TestMethod]
+    public void NothingToCopyIsNotCalledASuccess()
+    {
+        Assert.IsFalse(UnwritableSettingsCopy.Run(program, userData, out string message));
+        StringAssert.Contains(message, "no settings to copy");
+    }
 }

@@ -847,7 +847,7 @@ namespace DS4Windows
                 bool wired = device.ConnectionType != ConnectionType.BT;
                 return new AudioHapticsRuntimeStatus(true,
                     message ?? (wired ? "Active over wired USB" :
-                        "Audio Haptics is active."),
+                        "Active over Bluetooth"),
                     wiredOutputActive: wired);
             }
 
@@ -1105,6 +1105,15 @@ namespace DS4Windows
                 ProcessAudioSourceChangedEventArgs eventArgs)
             {
                 sourceDisplayName = eventArgs.DisplayName;
+                if (eventArgs.ProcessId > 0 &&
+                    device.ConnectionType == ConnectionType.BT &&
+                    Volatile.Read(ref bluetoothTransportReady) == 0)
+                {
+                    // Nothing reaches the controller yet.
+                    UpdateRuntimeStatus();
+                    return;
+                }
+
                 status = eventArgs.ProcessId > 0
                     ? CreateRunningStatus(
                         $"Active · {eventArgs.DisplayName}")
@@ -1298,8 +1307,8 @@ namespace DS4Windows
                                     GameCarrierLeaseMilliseconds / 1000;
                         if (!gameCarrierOwnsCadence && publishStandaloneFrame)
                         {
-                            if (device.WriteBluetoothHapticsSamples(writerFrame,
-                                    0, FrameBytes))
+                            if (device.WriteStandaloneBluetoothHapticsSamples(
+                                    writerFrame, 0, FrameBytes))
                             {
                                 consecutiveBluetoothWriteFailures = 0;
                                 Interlocked.Increment(ref standaloneWrites);
@@ -1910,10 +1919,11 @@ namespace DS4Windows
                     {
                         try
                         {
-                            device.WriteBluetoothHapticsSamples(writerFrame, 0,
-                                FrameBytes, waitForWrite: true);
+                            device.WriteStandaloneBluetoothHapticsSamples(
+                                writerFrame, 0, FrameBytes);
                         }
                         catch { }
+                        device.EndStandaloneBluetoothHaptics();
                     }
                     else
                     {

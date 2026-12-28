@@ -82,18 +82,18 @@ namespace DS4Windows
             lock (handleLock)
             {
                 if (IsOpen) return;
+                // DS4 Bluetooth audio is a distinct HID file session in
+                // every working Windows reference. Keep the primary
+                // handle shareable inside this HidHide-protected process
+                // so the dedicated audio session can coexist with input.
+                bool openExclusive = exclusive && !IsSonyBluetoothDualShock4();
                 try
                 {
                     if (safeReadHandle == null || safeReadHandle.IsClosed || safeReadHandle.IsInvalid)
                     {
                         safeReadHandle?.Dispose();
-                        // DS4 Bluetooth audio is a distinct HID file session in
-                        // every working Windows reference. Keep the primary
-                        // handle shareable inside this HidHide-protected process
-                        // so the dedicated audio session can coexist with input.
-                        bool shareForDs4Audio = IsSonyBluetoothDualShock4();
                         safeReadHandle = OpenHandle(_devicePath,
-                            exclusive && !shareForDs4Audio,
+                            openExclusive,
                             enumerate: false);
                     }
                 }
@@ -105,7 +105,10 @@ namespace DS4Windows
                 }
 
                 IsOpen = safeReadHandle != null && !safeReadHandle.IsClosed && !safeReadHandle.IsInvalid;
-                IsExclusive = IsOpen && exclusive;
+                // How the handle was opened, not what was asked for. A Bluetooth
+                // DS4 counted as exclusive, so the warning that games may see it
+                // next to the virtual controller never came.
+                IsExclusive = IsOpen && openExclusive;
             }
         }
 

@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -316,6 +317,54 @@ namespace DS4WindowsTests
             Assert.AreEqual((short)2, Value("MouseY"));
             Assert.AreEqual((byte)1, Value("WheelPosition"));
             Assert.AreEqual(unchecked((byte)-2), Value("HWheelPosition"));
+        }
+
+        [DataTestMethod]
+        [DataRow("bt_00001124-0000-1000-8000-00805f9b34fb", 0x09CC, false)]
+        [DataRow("bt_00001124-0000-1000-8000-00805f9b34fb", 0x05C4, false)]
+        [DataRow("usb", 0x09CC, true)]
+        [DataRow("bt_00001124-0000-1000-8000-00805f9b34fb", 0x0CE6, true)]
+        public void ExclusiveIsOnlyReportedWhenOthersAreReallyShutOut(string name,
+            int productId, bool exclusive)
+        {
+            // OpenDevice only opens a path, so a file stands in for the controller.
+            string path = Path.Combine(Path.GetTempPath(),
+                $"thrum-{Guid.NewGuid():N}-{name}.tmp");
+            File.WriteAllText(path, "x");
+            var device = (HidDevice)RuntimeHelpers.GetUninitializedObject(typeof(HidDevice));
+            void Set(string field, object value) => typeof(HidDevice).GetField(field,
+                BindingFlags.NonPublic | BindingFlags.Instance).SetValue(device, value);
+            Set("_devicePath", path);
+            Set("handleLock", new object());
+            Set("_deviceAttributes", new HidDeviceAttributes(new NativeMethods.HIDD_ATTRIBUTES
+            {
+                VendorID = 0x054C,
+                ProductID = (ushort)productId,
+            }));
+            try
+            {
+                device.OpenDevice(true);
+                Assert.IsTrue(device.IsOpen);
+
+                bool othersShutOut = false;
+                try
+                {
+                    using FileStream other = new FileStream(path, FileMode.Open,
+                        FileAccess.Read, FileShare.ReadWrite);
+                }
+                catch (IOException)
+                {
+                    othersShutOut = true;
+                }
+
+                Assert.AreEqual(exclusive, othersShutOut);
+                Assert.AreEqual(exclusive, device.IsExclusive);
+            }
+            finally
+            {
+                device.CloseDevice();
+                File.Delete(path);
+            }
         }
     }
 

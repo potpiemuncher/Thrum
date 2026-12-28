@@ -357,6 +357,9 @@ namespace DS4Windows
 
         private WasapiCapture capture;
         private BufferedWaveProvider captureBuffer;
+        private readonly CaptureBacklogTrimmer captureBacklog =
+            new CaptureBacklogTrimmer();
+        private byte[] captureDiscard = Array.Empty<byte>();
         // DefaultRenderEndpointWatcher.Generation when the capture is on the
         // default playback device, else -1; and a capture that stopped on its
         // own. Either reopens the source from a pool thread.
@@ -2617,6 +2620,7 @@ namespace DS4Windows
                     int samplesRead;
                     lock (syncRoot)
                     {
+                        DiscardStaleCaptureLocked();
                         samplesRead = stopping || sampleProvider == null ? 0 :
                             sampleProvider.Read(sourceSamples, 0,
                                 LoopbackTickSamples);
@@ -2644,6 +2648,30 @@ namespace DS4Windows
                 }
                 timeEndPeriod(1);
             }
+        }
+
+        private void DiscardStaleCaptureLocked()
+        {
+            BufferedWaveProvider buffer = captureBuffer;
+            if (buffer == null)
+            {
+                return;
+            }
+
+            int discard = captureBacklog.Observe(Environment.TickCount64,
+                buffer.BufferedBytes, buffer.WaveFormat.AverageBytesPerSecond,
+                buffer.WaveFormat.BlockAlign);
+            if (discard <= 0)
+            {
+                return;
+            }
+
+            if (captureDiscard.Length < discard)
+            {
+                captureDiscard = new byte[discard];
+            }
+
+            buffer.Read(captureDiscard, 0, discard);
         }
 
         private void ResampleAndEncode(int inputFrames)

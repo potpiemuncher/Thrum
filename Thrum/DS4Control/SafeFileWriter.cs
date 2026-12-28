@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 using System;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -38,6 +39,30 @@ namespace DS4Windows
     internal static class SafeFileWriter
     {
         private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
+
+        /// <summary>
+        /// Writes a settings file and logs why when that fails.
+        /// </summary>
+        /// <returns>False when the file was not written.</returns>
+        public static bool TryWriteAllText(string path, string contents)
+        {
+            if (!SettingsFileRecovery.MaySave(path))
+            {
+                return false;
+            }
+
+            try
+            {
+                WriteAllText(path, contents);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException ||
+                ex is UnauthorizedAccessException)
+            {
+                AppLogger.LogToGui($"Could not save {path}: {ex.Message}", true);
+                return false;
+            }
+        }
 
         public static void WriteAllText(string path, string contents)
         {
@@ -116,12 +141,75 @@ namespace DS4Windows
     {
         private static string pendingNotice;
 
+        // Files that exist but could not be opened. The app runs on empty or
+        // default values then, and saving those would replace the real file.
+        private static readonly ConcurrentDictionary<string, bool> unopened =
+            new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// A message for the user, or null. Read once by the app after the
         /// main window is shown.
         /// </summary>
         public static string TakePendingNotice() =>
             Interlocked.Exchange(ref pendingNotice, null);
+
+        /// <summary>
+        /// Loads a file that the app keeps in memory and later writes back as a
+        /// whole. A file that another program holds is left alone and is not
+        /// saved over either; only a damaged one is replaced by its backup.
+        /// </summary>
+        /// <param name="path">The file to load.</param>
+        /// <param name="description">Plain name of the file.</param>
+        /// <param name="parse">Gets the text; throws if it makes no sense.
+        /// </param>
+        /// <param name="setAsideDamaged">True to move a damaged file away even
+        /// without a good backup, so the app can start a new one.</param>
+        /// <param name="error">Why the file was not loaded, or null.</param>
+        public static SettingsFileStatus Load(string path, string description,
+            Action<string> parse, bool setAsideDamaged, out string error)
+        {
+            SettingsFileStatus status = SettingsFileReader.Read(path, parse, out error);
+            unopened.TryRemove(Path.GetFullPath(path), out _);
+            if (status == SettingsFileStatus.Unavailable)
+            {
+                unopened[Path.GetFullPath(path)] = true;
+                Announce($"{description} could not be opened, because another program is using it or access was denied. {ProductInfo.ProductName} runs without it for now, and changes to it will not be saved. Close the other program, then start {ProductInfo.ProductName} again.");
+            }
+            else if (status == SettingsFileStatus.Damaged)
+            {
+                Func<string, bool> tryLoad = backup =>
+                    SettingsFileReader.Read(backup, parse, out _) == SettingsFileStatus.Loaded;
+                if (setAsideDamaged ? Recover(path, description, tryLoad) :
+                    TryRestoreFromBackup(path, description, tryLoad))
+                {
+                    status = SettingsFileStatus.Loaded;
+                }
+            }
+
+            return status;
+        }
+
+        /// <summary>
+        /// False, with a log message, for a file that could not be opened when
+        /// it was loaded.
+        /// </summary>
+        public static bool MaySave(string path)
+        {
+            if (!unopened.ContainsKey(Path.GetFullPath(path)))
+            {
+                return true;
+            }
+
+            AppLogger.LogToGui($"{Path.GetFileName(path)} was not saved, because it could not be opened when {ProductInfo.ProductName} started. Start {ProductInfo.ProductName} again.", true);
+            return false;
+        }
+
+        private static void Announce(string message)
+        {
+            AppLogger.LogToGui(message, true);
+            Interlocked.Exchange(ref pendingNotice,
+                pendingNotice == null ? message : pendingNotice + "\n\n" + message);
+        }
 
         /// <param name="path">The file that failed to load.</param>
         /// <param name="description">Plain name of the file, for example
@@ -157,9 +245,7 @@ namespace DS4Windows
             string message = restored
                 ? $"{description} could not be read, so the previous copy was restored. Changes made since the last save may be missing.{kept}"
                 : $"{description} could not be read, so default settings are being used.{kept}";
-            AppLogger.LogToGui(message, true);
-            Interlocked.Exchange(ref pendingNotice,
-                pendingNotice == null ? message : pendingNotice + "\n\n" + message);
+            Announce(message);
             return restored;
         }
 
@@ -210,9 +296,7 @@ namespace DS4Windows
                 ? $" The damaged file was kept as {Path.GetFileName(keptAs)}."
                 : string.Empty;
             string message = $"{description} could not be read, so the previous copy was restored. Changes made since the last save may be missing.{kept}";
-            AppLogger.LogToGui(message, true);
-            Interlocked.Exchange(ref pendingNotice,
-                pendingNotice == null ? message : pendingNotice + "\n\n" + message);
+            Announce(message);
             return true;
         }
 

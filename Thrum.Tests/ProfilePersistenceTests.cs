@@ -50,6 +50,7 @@ public class ProfilePersistenceTests
     private static readonly string[] NotInTheProfile =
     {
         "profilePath", "olderProfilePath", "distanceProfiles",
+        "loadedProfile", "unreadProfile",
         "profileActionCount", "containsCustomAction", "containsCustomExtras",
         "lightbarSettingInfo.ds4winSettings.useCustomLed",
         "lightbarSettingInfo.ds4winSettings.m_CustomLed",

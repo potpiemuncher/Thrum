@@ -35,26 +35,16 @@ namespace DS4WinWPF.DS4Control
 
         public static bool ReadConfig(OutputSlotManager slotManager)
         {
-            bool result = false;
-
             string output_path = Path.Combine(Global.appdatapath, CONFIG_FILENAME);
-            if (File.Exists(output_path))
-            {
-                XmlSerializer serializer = new XmlSerializer(typeof(OutputSlotPersistDTO));
-                using StreamReader sr = new StreamReader(output_path);
-                try
+            return SettingsFileRecovery.Load(output_path,
+                "The output slot settings file (OutputSlots.xml)",
+                text =>
                 {
+                    XmlSerializer serializer = new XmlSerializer(typeof(OutputSlotPersistDTO));
+                    using StringReader sr = new StringReader(text);
                     OutputSlotPersistDTO dto = serializer.Deserialize(sr) as OutputSlotPersistDTO;
                     dto.MapTo(slotManager);
-                    result = true;
-                }
-                catch (InvalidOperationException)
-                {
-                    result = false;
-                }
-            }
-
-            return result;
+                }, setAsideDamaged: false, out _) == SettingsFileStatus.Loaded;
         }
 
         public static bool WriteConfig(OutputSlotManager slotManager)
@@ -62,6 +52,11 @@ namespace DS4WinWPF.DS4Control
             bool result = false;
 
             string output_path = Path.Combine(Global.appdatapath, CONFIG_FILENAME);
+            if (!SettingsFileRecovery.MaySave(output_path))
+            {
+                return false;
+            }
+
             string testStr = string.Empty;
             XmlSerializer serializer = new XmlSerializer(typeof(OutputSlotPersistDTO));
             using (Utf8StringWriter strWriter = new Utf8StringWriter())

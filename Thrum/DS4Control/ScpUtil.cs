@@ -182,7 +182,16 @@ namespace DS4Windows
             set
             {
                 _lightbarMacroString = value;
-                if (string.IsNullOrEmpty(value)) return;
+                if (string.IsNullOrEmpty(value))
+                {
+                    // Reset() and a cleared macro land here. The parsed macro
+                    // used to stay, so it kept running in the next profile. An
+                    // empty macro rather than null: the input thread may be
+                    // reading this one.
+                    if (LightbarMacro is not null) LightbarMacro = new LightbarMacro();
+                    return;
+                }
+
                 try
                 {
                     LightbarMacro = new LightbarMacro(value);

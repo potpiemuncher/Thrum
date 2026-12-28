@@ -60,6 +60,9 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
     Scope = 'Function', Target = 'Start-AndVerifyViiper',
     Justification = 'Private helper of a setup script that runs as one elevated unit and offers no -WhatIf.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+    Scope = 'Function', Target = 'New-AdminOnlyFolder',
+    Justification = 'Private helper of a setup script that runs as one elevated unit and offers no -WhatIf.')]
 param(
     [switch]$NoPause,
     [switch]$RemoveViiperAutostart,
@@ -70,6 +73,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+# Only the modules of Windows itself. The default list begins with a folder in
+# the user's documents, and a module there could replace Get-FileHash or any
+# other command below, as administrator.
+$env:PSModulePath = "$PSHOME\Modules"
 $script:ExitCode = 0
 $script:RebootRecommended = $false
 $script:DriverValidated = $false
@@ -78,7 +85,12 @@ $script:RestartBeforeUpgrade = $false
 $script:ViiperLeftInPlace = $false
 $script:InstallDir = Join-Path $env:LOCALAPPDATA "VIIPER"
 $script:LogPath = Join-Path $script:InstallDir "install.log"
-$script:TempDir = Join-Path ([IO.Path]::GetTempPath()) (
+# Not the user's temp folder: any program of the user could swap a file there
+# after it was checked and before it runs as administrator. Its ACL is set in
+# New-AdminOnlyFolder. The path does not come from an environment variable
+# because users can override those.
+$script:TempDir = Join-Path (
+    [Environment]::GetFolderPath("CommonApplicationData")) (
     "Thrum-VIIPER-Setup-" + [Guid]::NewGuid().ToString("N"))
 
 # Kept in step with ProductInfo.ExeBaseName by a guard test; this script cannot
@@ -116,6 +128,75 @@ function Test-Administrator {
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     return $principal.IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+<#
+    Full access for administrators and SYSTEM, nothing for anybody else, and
+    nothing inherited. OWNER RIGHTS (S-1-3-4) is limited to reading: without
+    that entry the owner of a file can always change its permissions, and a
+    file made here could belong to the user's own account.
+#>
+function Get-AdminOnlySecurity {
+    $security = New-Object Security.AccessControl.DirectorySecurity
+    $security.SetSecurityDescriptorSddlForm(
+        "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;OW)")
+    return $security
+}
+
+function Test-AdminOnlySecurity([object]$security) {
+    $sid = [Security.Principal.SecurityIdentifier]
+    if ($security.GetOwner($sid).Value -ne "S-1-5-32-544" -or
+        -not $security.AreAccessRulesProtected) {
+        return $false
+    }
+    $others = @($security.GetAccessRules($true, $true, $sid) | Where-Object {
+        $_.IdentityReference.Value -notin
+            @("S-1-5-18", "S-1-5-32-544", "S-1-3-4")
+    })
+    return $others.Count -eq 0
+}
+
+<#
+    The permissions are part of creating the folder, so there is no moment in
+    which another program could open it. They are read back afterwards because
+    creating a folder that already exists changes nothing and is no error.
+#>
+function New-AdminOnlyFolder([string]$path) {
+    $security = Get-AdminOnlySecurity
+    if ($PSVersionTable.PSEdition -eq "Core") {
+        [IO.FileSystemAclExtensions]::Create(
+            [IO.DirectoryInfo]::new($path), $security)
+    }
+    else {
+        [IO.Directory]::CreateDirectory($path, $security) | Out-Null
+    }
+
+    if (-not (Test-AdminOnlySecurity (Get-Acl -LiteralPath $path))) {
+        throw "Setup could not create a protected folder for its downloads ($path)."
+    }
+}
+
+<#
+    Opens a file, checks its SHA-256 and returns it still open. While it is
+    open nobody can write, replace or rename it, so what was checked is what
+    runs. The caller closes it.
+#>
+function Open-VerifiedFile([string]$path, [string]$sha256) {
+    $file = [IO.File]::Open($path, "Open", "Read", "Read")
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try {
+        $actual = [BitConverter]::ToString(
+            $hasher.ComputeHash($file)).Replace("-", "")
+        if (-not $sha256 -or $actual -ne $sha256) {
+            throw "'$path' was changed after it was installed. Nothing was run from it."
+        }
+        return $file
+    }
+    catch {
+        $file.Dispose()
+        throw
+    }
+    finally { $hasher.Dispose() }
 }
 
 function ConvertTo-VersionFromObject([object]$value) {
@@ -242,8 +323,11 @@ function Test-UsbipAttachedSinceBoot {
 
         $hubs = @()
         foreach ($controller in $controllers) {
+            # Stop, here and below: a property that cannot be read must end in
+            # "unknown". One that a device does not have is no error, it comes
+            # back without data.
             $children = Get-PnpDeviceProperty -InstanceId $controller.InstanceId `
-                -KeyName DEVPKEY_Device_Children -ErrorAction SilentlyContinue
+                -KeyName DEVPKEY_Device_Children -ErrorAction Stop
             if ($children -and $children.Data) { $hubs += @($children.Data) }
         }
         if ($hubs.Count -eq 0) {
@@ -254,6 +338,7 @@ function Test-UsbipAttachedSinceBoot {
             return "unknown"
         }
 
+        $answer = "no"
         $candidates = @($allDevices | Where-Object {
             $_.InstanceId -like 'USB\*' -and
             $_.InstanceId -notlike 'USB\ROOT_HUB*' -and
@@ -262,18 +347,20 @@ function Test-UsbipAttachedSinceBoot {
         foreach ($device in $candidates) {
             $arrival = (Get-PnpDeviceProperty -InstanceId $device.InstanceId `
                 -KeyName DEVPKEY_Device_LastArrivalDate `
-                -ErrorAction SilentlyContinue).Data
+                -ErrorAction Stop).Data
             if (-not $arrival -or $arrival -le $sessionStart) { continue }
 
             $parents = @((Get-PnpDeviceProperty -InstanceId $device.InstanceId `
                 -KeyName DEVPKEY_Device_Parent, DEVPKEY_Device_LastKnownParent `
-                -ErrorAction SilentlyContinue).Data)
+                -ErrorAction Stop).Data | Where-Object { $_ })
             if ($parents | Where-Object { $hubs -contains $_ }) {
                 return "yes"
             }
+            # It arrived in this session and nothing says where.
+            if ($parents.Count -eq 0) { $answer = "unknown" }
         }
 
-        return "no"
+        return $answer
     }
     catch {
         Write-SetupLog (
@@ -689,8 +776,14 @@ function Start-AndVerifyViiper([string]$viiperPath, [hashtable]$pins) {
         Set-Item -Path ("Env:" + $environmentName) -Value $environmentValue
     }
 
-    Start-Process -FilePath $viiperPath -ArgumentList $serverArgs `
-        -WindowStyle Hidden | Out-Null
+    # The installed backend lies in a folder the user can write to, and this
+    # start is as administrator.
+    $verified = Open-VerifiedFile $viiperPath $pins['viiper.payload.sha256']
+    try {
+        Start-Process -FilePath $viiperPath -ArgumentList $serverArgs `
+            -WindowStyle Hidden | Out-Null
+    }
+    finally { $verified.Dispose() }
     for ($attempt = 0; $attempt -lt 10; $attempt++) {
         Start-Sleep -Milliseconds 500
         if (Test-ViiperApi) { return $true }
@@ -704,7 +797,7 @@ try {
     }
 
     New-Item -ItemType Directory -Path $script:InstallDir -Force | Out-Null
-    New-Item -ItemType Directory -Path $script:TempDir -Force | Out-Null
+    New-AdminOnlyFolder $script:TempDir
     Write-SetupLog ""
     Write-SetupLog "Thrum VIIPER virtual controller setup" Green
     Write-SetupLog "Installing or repairing VIIPER and usbip-win2."

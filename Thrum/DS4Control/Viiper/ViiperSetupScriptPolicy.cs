@@ -34,6 +34,11 @@ namespace DS4Windows
     /// same publisher as Thrum.exe; otherwise it is not run at all, with a
     /// plain explanation instead of PowerShell's.</para>
     ///
+    /// <para>This does not cover everything that runs elevated: the script
+    /// starts Thrum.exe to check its downloads, and that loads Thrum.dll and
+    /// other files from the same folder without a check. Closing this needs a
+    /// signed list of file digests from the release build.</para>
+    ///
     /// <para>Under <c>AllSigned</c>, PowerShell asks once whether to run
     /// software from a publisher the user has not trusted yet, and its default
     /// answer is "Do not run". The setup window therefore says what to answer
@@ -108,7 +113,10 @@ namespace DS4Windows
             // The execution policy governs script files, not this command
             // text, so the explanation prints before the publisher prompt and
             // a refusal is shown instead of the window closing on it.
+            // The module path comes first: the script sets it too, but by then
+            // Write-Host would have loaded its module through the user's.
             string command =
+                "$env:PSModulePath = \"$PSHOME\\Modules\"\n" +
                 "$ErrorActionPreference = 'Stop'\n" +
                 $"Write-Host 'Windows PowerShell may ask whether to run software from {Quote(decision.Publisher)}. Type R (Run once) or A (Always run), then press Enter.'\n" +
                 "Write-Host ''\n" +

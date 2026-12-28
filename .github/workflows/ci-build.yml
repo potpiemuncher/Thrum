@@ -22,7 +22,7 @@ jobs:
     # fail the build like compiler warnings do.
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Lint PowerShell scripts (PSScriptAnalyzer)
         shell: pwsh
@@ -37,18 +37,25 @@ jobs:
   test:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 10.0.x
+
+      # For the test of utils/post-build.py.
+      - name: Set up Python 3.10
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.10"
 
       - name: Restore dependencies
         run: dotnet restore
 
       - name: Run tests (x64)
-        run: dotnet test .\Thrum.Tests\Thrum.Tests.csproj -c Release -p:Platform=x64 --verbosity normal
+        shell: pwsh
+        run: .\utils\run-tests.ps1
 
   build:
     runs-on: windows-2022
@@ -58,15 +65,15 @@ jobs:
       matrix:
         platform: [ x64 ]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 10.0.x
 
       - name: Set up Python 3.10
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.10"
 
@@ -96,7 +103,7 @@ jobs:
 
       - name: Upload ${{ matrix.platform }} artifact
         id: upload
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: Thrum_${{ env.VERSION }}_${{ matrix.platform }}
           path: .\bin\${{ matrix.platform }}\Release\artifact
@@ -108,7 +115,7 @@ jobs:
 
       - name: Upload ${{ matrix.platform }} installer
         id: upload-installer
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: Thrum_${{ env.VERSION }}_${{ matrix.platform }}_setup
           path: .\bin\${{ matrix.platform }}\Release\installer\*.exe

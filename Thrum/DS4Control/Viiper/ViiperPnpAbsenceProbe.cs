@@ -158,6 +158,8 @@ namespace DS4Windows
     public sealed class CmTreePnpAbsenceProbe : IViiperPnpAbsenceProbe
     {
         private const int ErrorNoMoreItems = 259;
+        private const int ErrorInsufficientBuffer = 122;
+        private const int ErrorNotFound = 1168;
         private const uint CrSuccess = 0;
         private const uint CrNoSuchDevnode = 0x0000000D;
         private static readonly IntPtr InvalidHandleValue = new IntPtr(-1);
@@ -255,7 +257,21 @@ namespace DS4Windows
                         return found;
                     }
 
-                    if (HasControllerHardwareId(deviceInfoSet, ref deviceInfo))
+                    bool? isController = MatchControllerHardwareId(
+                        (byte[] buffer, ref int size) =>
+                            ReadHardwareIds(deviceInfoSet, ref deviceInfo,
+                                buffer, ref size),
+                        out int readError);
+                    if (isController == null)
+                    {
+                        // It could be the controller. Leaving it out would
+                        // prove an absence nobody looked at.
+                        failure = "the hardware ID of a present device could not be read (error " +
+                            readError.ToString(CultureInfo.InvariantCulture) + ")";
+                        return found;
+                    }
+
+                    if (isController == true)
                     {
                         found.Add((uint)deviceInfo.DevInst);
                     }
@@ -269,29 +285,48 @@ namespace DS4Windows
             return found;
         }
 
-        private static bool HasControllerHardwareId(IntPtr deviceInfoSet,
-            ref NativeMethods.SP_DEVINFO_DATA deviceInfo)
+        private static int ReadHardwareIds(IntPtr deviceInfoSet,
+            ref NativeMethods.SP_DEVINFO_DATA deviceInfo, byte[] buffer,
+            ref int size)
         {
             ulong propertyType = 0;
-            int requiredSize = 0;
-            if (NativeMethods.SetupDiGetDeviceProperty(deviceInfoSet,
+            return NativeMethods.SetupDiGetDeviceProperty(deviceInfoSet,
                 ref deviceInfo, ref NativeMethods.DEVPKEY_Device_HardwareIds,
-                ref propertyType, null, 0, ref requiredSize, 0))
+                ref propertyType, buffer, buffer?.Length ?? 0, ref size, 0)
+                    ? 0 : Marshal.GetLastWin32Error();
+        }
+
+        /// <summary>
+        /// Reads the hardware IDs into the buffer, or only their size without
+        /// one. Returns the Win32 error, 0 for success.
+        /// </summary>
+        internal delegate int HardwareIdReader(byte[] buffer, ref int size);
+
+        /// <summary>
+        /// Whether these are the hardware IDs of the usbip-win2 controller.
+        /// Null when they could not be read: only a device that has none is a
+        /// plain "no".
+        /// </summary>
+        internal static bool? MatchControllerHardwareId(HardwareIdReader read,
+            out int error)
+        {
+            int requiredSize = 0;
+            error = read(null, ref requiredSize);
+            if (error == ErrorNotFound || error == 0)
             {
                 return false;
             }
 
-            if (requiredSize <= 0)
+            if (error != ErrorInsufficientBuffer || requiredSize <= 0)
             {
-                return false;
+                return null;
             }
 
             byte[] buffer = new byte[requiredSize];
-            if (!NativeMethods.SetupDiGetDeviceProperty(deviceInfoSet,
-                ref deviceInfo, ref NativeMethods.DEVPKEY_Device_HardwareIds,
-                ref propertyType, buffer, buffer.Length, ref requiredSize, 0))
+            error = read(buffer, ref requiredSize);
+            if (error != 0)
             {
-                return false;
+                return null;
             }
 
             string raw = Encoding.Unicode.GetString(buffer);

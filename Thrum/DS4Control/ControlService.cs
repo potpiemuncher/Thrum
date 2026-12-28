@@ -36,7 +36,7 @@ using static DS4Windows.Global;
 
 namespace DS4Windows
 {
-    public class ControlService
+    public partial class ControlService
     {
         private readonly DualSenseAudioPassthrough dualSenseAudioPassthrough = new DualSenseAudioPassthrough();
         private readonly DualShock4AudioPassthrough dualShock4AudioPassthrough = new DualShock4AudioPassthrough();
@@ -109,6 +109,11 @@ namespace DS4Windows
         public int activeControllers = 0;
         public Mouse[] touchPad = new Mouse[MAX_DS4_CONTROLLER_COUNT];
         public bool running = false;
+        /// <summary>
+        /// True from the moment Stop begins until the next Start. Not the
+        /// opposite of <see cref="running"/>, which is also false during Start.
+        /// </summary>
+        internal volatile bool ServiceStopping;
         public bool loopControllers = true;
         public bool inServiceTask = false;
         private DS4State[] MappedState = new DS4State[MAX_DS4_CONTROLLER_COUNT];
@@ -174,7 +179,7 @@ namespace DS4Windows
         private DS4State[] oscState = new DS4State[MAX_DS4_CONTROLLER_COUNT];
         public HandleOscPacket oscCallback;
 
-        public UDPListener oscListener;
+        public OscListener oscListener;
         public UDPSender oscSender;
 
         void GetPadDetailForIdx(int padIdx, ref DualShockPadMeta meta)
@@ -285,6 +290,7 @@ namespace DS4Windows
             outputslotMan = new OutputSlotManager(
                 EnsureHidHideDoesNotCloakVirtualSonyOutputs);
             //outputslotMan.SlotAssigned += OutputslotMan_SlotAssigned;
+            CreateOutputRecovery();
             deviceOptions = Global.DeviceOptions;
             dualSenseAudioPassthrough.GameHapticsRelayChanged +=
                 WiredGameHapticsRelayChanged;
@@ -1477,17 +1483,18 @@ namespace DS4Windows
         {
             if (state)
             {
-                // The callback runs on SharpOSC's listener thread, so an
+                // The callback runs on the listener's own thread, so an
                 // exception there ended the whole app: an OSC bundle failed the
                 // cast, and a short address, a missing argument or an
                 // out-of-range controller number indexed past an array -
-                // anything on the network can send those. An unreadable packet
+                // any sender can cause those. An unreadable packet
                 // is now dropped and reported once per session. A port that is
                 // already taken no longer aborts the controller service start.
                 try
                 {
-                    oscListener = new UDPListener(Global.getOSCServerPortNum(),
-                        callback: GuardedOscCallback);
+                    oscListener = new OscListener(Global.getOSCServerPortNum(),
+                        Global.isOSCServerOpenToNetwork(),
+                        packet => oscCallback(packet), LogUnreadableOsc);
                 }
                 catch (Exception e)
                 {
@@ -1497,6 +1504,12 @@ namespace DS4Windows
                 }
 
                 AppLogger.LogToGui("OSC LISTENER STARTED AT PORT: " + Global.getOSCServerPortNum(), false);
+                if (Global.TakeOSCServerNetworkNotice())
+                {
+                    AppLogger.LogToGui("The OSC server now accepts messages from this PC only. " +
+                        "To send commands from a phone or another computer, turn on " +
+                        "\"Accept messages from other devices\" under Settings > Advanced settings.", true);
+                }
             }
             else if (oscListener != null)
             {
@@ -1508,18 +1521,11 @@ namespace DS4Windows
 
         private int oscUnreadablePacketLogged;
 
-        private void GuardedOscCallback(OscPacket packet)
+        private void LogUnreadableOsc(Exception e)
         {
-            try
+            if (Interlocked.Exchange(ref oscUnreadablePacketLogged, 1) == 0)
             {
-                oscCallback(packet);
-            }
-            catch (Exception e)
-            {
-                if (Interlocked.Exchange(ref oscUnreadablePacketLogged, 1) == 0)
-                {
-                    AppLogger.LogToGui("Ignored an OSC message that could not be read: " + e.Message, false);
-                }
+                AppLogger.LogToGui("Ignored an OSC message that could not be read: " + e.Message, false);
             }
         }
 
@@ -1705,7 +1711,7 @@ namespace DS4Windows
                     OutSlotDevice.ReserveStatus.Permanent)
                 {
                     OutputDevice outDevice = EstablishOutDevice(0, slotDevice.PermanentType);
-                    outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, slotDevice.PermanentType);
+                    outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, slotDevice.PermanentType, slotDevice.Index);
                 }
             }
             /*OutSlotDevice slotDevice =
@@ -1739,6 +1745,10 @@ namespace DS4Windows
             contType = contType.Normalize();
             StartupDiag($"EstablishOutDevice begin index={index} contType={contType}");
             OutputDevice temp = outputslotMan.AllocateController(contType);
+            if (temp is ViiperOutDevice viiperOutput)
+            {
+                viiperOutput.OutputFailed += VirtualOutput_Failed;
+            }
             StartupDiag($"EstablishOutDevice end index={index} contType={contType} result={temp?.GetType().Name ?? "null"}");
             return temp;
         }
@@ -1762,8 +1772,30 @@ namespace DS4Windows
                 slotDevice.CurrentInputBound == OutSlotDevice.InputBound.Unbound)
             {
                 OutputDevice outDevice = EstablishOutDevice(-1, contType);
-                outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, contType);
+                outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, contType, slotDevice.Index);
             }
+        }
+
+        /// <summary>
+        /// Puts a new device of the same kind into a slot whose device stopped
+        /// working. Returns the slot, or null when there is none or the new
+        /// device could not be created.
+        /// </summary>
+        private OutSlotDevice ReplaceLostSlotDevice(OutSlotDevice slotDevice, OutContType contType)
+        {
+            if (slotDevice == null)
+            {
+                return null;
+            }
+
+            if (slotDevice.OutputDevice is OutputDevice lost)
+            {
+                outputslotMan.DeferredRemoval(lost, -1, outputDevices, true);
+            }
+
+            outputslotMan.DeferredPlugin(EstablishOutDevice(-1, contType), -1, "",
+                outputDevices, contType, slotDevice.Index);
+            return slotDevice.OutputDevice != null ? slotDevice : null;
         }
 
         public void DetachUnboundOutDev(OutSlotDevice slotDevice)
@@ -1788,6 +1820,11 @@ namespace DS4Windows
             if (!getDInputOnly(index))
             {
                 slotDevice = outputslotMan.FindExistUnboundSlotType(contType);
+                if (slotDevice == null && useDInputOnly[index])
+                {
+                    slotDevice = ReplaceLostSlotDevice(
+                        outputslotMan.FindLostUnboundSlotType(contType), contType);
+                }
                 StartupDiag($"PluginOutDev existingSlot index={index} found={slotDevice != null} slot={(slotDevice != null ? slotDevice.Index + 1 : 0)}");
             }
 
@@ -1807,7 +1844,10 @@ namespace DS4Windows
                             OutputDevice tempViiper = EstablishOutDevice(index, contType);
                             outputslotMan.DeferredPlugin(tempViiper, index,
                                 $"{device.DisplayName} [{device.MacAddress}]", outputDevices, contType);
-                            success = true;
+                            // Another controller may have taken the slot found
+                            // above in the meantime. Ask which one it got.
+                            slotDevice = outputslotMan.GetOutSlotDevice(tempViiper);
+                            success = slotDevice != null;
                         }
                         else
                         {
@@ -1816,7 +1856,7 @@ namespace DS4Windows
                     }
                     else
                     {
-                        slotDevice.CurrentInputBound = OutSlotDevice.InputBound.Bound;
+                        slotDevice.BindInput(index, $"{device.DisplayName} [{device.MacAddress}]");
                         outputDevices[index] = slotDevice.OutputDevice;
                         slotDevice.CurrentType = contType;
                         success = true;
@@ -1866,7 +1906,7 @@ namespace DS4Windows
                         }
                         else if (slotDevice.CurrentAttachedStatus == OutSlotDevice.AttachedStatus.Attached)
                         {
-                            slotDevice.CurrentInputBound = OutSlotDevice.InputBound.Unbound;
+                            slotDevice.UnbindInput();
                             dev.ResetState();
                             dev.RemoveFeedbacks();
                         }
@@ -1887,6 +1927,7 @@ namespace DS4Windows
         {
             StartupDiag($"ControlService.Start enter showlog={showlog} running={running} inServiceTask={inServiceTask} admin={Global.IsAdministrator()}");
             inServiceTask = true;
+            ServiceStopping = false;
             {
                 // Initialize output KBM handler at start of ControlService
                 StartupDiag("ControlService.Start before InitOutputKBMHandler");
@@ -1951,17 +1992,6 @@ namespace DS4Windows
                 StartupDiag($"UpdateHidHiddenAttributes begin exclusive={DS4Devices.isExclusiveMode}");
                 UpdateHidHiddenAttributes();
                 StartupDiag("UpdateHidHiddenAttributes end");
-
-                if (Global.openRGBSyncEnabled)
-                {
-                    StartupDiag($"OpenRGB start begin port={Global.openRGBServerPort}");
-                    bool openRGBStarted = OpenRGBServer.Instance.Start(Global.openRGBServerPort);
-                    StartupDiag($"OpenRGB start end started={openRGBStarted}");
-                    if (showlog)
-                        LogDebug(openRGBStarted
-                            ? $"OpenRGB server listening on port {Global.openRGBServerPort}"
-                            : $"OpenRGB server could not bind to port {Global.openRGBServerPort} - lightbar will use profile colour");
-                }
 
                 if (showlog)
                 {
@@ -2202,16 +2232,11 @@ namespace DS4Windows
             StartupDiag($"ControlService.Stop enter showlog={showlog} immediate={immediateUnplug} running={running}");
             if (running)
             {
-                if (OpenRGBServer.Instance.IsRunning)
-                {
-                    StartupDiag("ControlService.Stop OpenRGB stop begin");
-                    OpenRGBServer.Instance.Stop();
-                    StartupDiag("ControlService.Stop OpenRGB stop end");
-                }
-
+                ServiceStopping = true;
                 running = false;
                 runHotPlug = false;
                 inServiceTask = true;
+                StopOutputRecovery();
                 StopGameBarStateTimer();
                 StopAllGameBarCompatibilityOutputs();
                 StartupDiag("ControlService.Stop PreServiceStop begin");
@@ -2840,6 +2865,7 @@ namespace DS4Windows
                     PlayStationFeatureOutputPolicy.GetViiperType(
                         desiredSidecar),
                     audioOnlySidecar: true);
+                sidecar.OutputFailed += VirtualOutput_Failed;
                 try
                 {
                     StartupDiag(

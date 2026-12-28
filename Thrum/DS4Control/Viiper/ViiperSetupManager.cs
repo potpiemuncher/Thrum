@@ -200,8 +200,21 @@ namespace DS4Windows
         private const string InstallerScriptName = "install-viiper-backend.ps1";
         private static readonly object serverStartLock = new object();
         private static DateTime lastServerStartAttemptUtc = DateTime.MinValue;
+
+        /// <summary>
+        /// The only way viiper.exe, usbip.exe and the elevated setup are
+        /// started. The test run replaces it, so that no test can start the
+        /// backend or change the driver of the PC it runs on.
+        /// </summary>
+        internal static Func<ProcessStartInfo, Process> LaunchProcess =
+            Process.Start;
+
         private static int promptShownThisSession;
         private static int installerRunning;
+
+        /// <summary>Whether a setup started from here is still open.</summary>
+        internal static bool IsSetupRunning =>
+            Volatile.Read(ref installerRunning) != 0;
 
         /// <summary>
         /// The backend process this application started, if it started one.
@@ -425,7 +438,7 @@ namespace DS4Windows
                     UseShellExecute = true,
                     Verb = "runas",
                 };
-                Process process = Process.Start(startInfo);
+                Process process = LaunchProcess(startInfo);
                 if (process == null)
                 {
                     throw new InvalidOperationException(
@@ -693,7 +706,7 @@ namespace DS4Windows
             }
         }
 
-        private static bool TryStartServer(string viiperPath)
+        internal static bool TryStartServer(string viiperPath)
         {
             try
             {
@@ -701,7 +714,7 @@ namespace DS4Windows
                 // --update-notify none, comes from ViiperBackendSpawn so that a
                 // test can assert it. See that class for why the flag is not
                 // optional.
-                Process process = Process.Start(
+                Process process = LaunchProcess(
                     ViiperBackendSpawn.BuildServerStartInfo(viiperPath));
                 if (process == null)
                 {

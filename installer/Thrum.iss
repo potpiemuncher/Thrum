@@ -34,6 +34,8 @@
 ; ProductInfo.StartupShortcutName, in the user's Startup folder
 ; (Settings > Run at startup).
 #define StartupShortcutName "Thrum.lnk"
+; The package's list of its own files (manifest_name in utils/post-build.py).
+#define ManifestName ".thrum-managed-files.txt"
 
 [Setup]
 ; Never change AppId: Windows and later installers find this installation by it.
@@ -92,6 +94,69 @@ Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; F
 Type: files; Name: "{userstartup}\{#StartupShortcutName}"
 
 [Code]
+var
+  OldPackageFiles: TArrayOfString;
+
+// Deletes what the version installed before had and this one does not. Every
+// package holds a list of its own files, written by utils/post-build.py, so
+// files that the user put into the folder are not on it and stay.
+procedure RemoveObsoleteFiles(const NewPackageFiles: TArrayOfString);
+var
+  Kept: TStringList;
+  FileName, Path: String;
+  I: Integer;
+begin
+  Kept := TStringList.Create;
+  try
+    for I := 0 to GetArrayLength(NewPackageFiles) - 1 do
+      Kept.Add(Trim(NewPackageFiles[I]));
+    for I := 0 to GetArrayLength(OldPackageFiles) - 1 do
+    begin
+      FileName := Trim(OldPackageFiles[I]);
+      // Without a proper new list, everything would look obsolete. Setup may
+      // run as administrator, so a name that leads out of the program folder
+      // is not followed.
+      if (Kept.IndexOf('{#AppExeName}') >= 0) and
+        (FileName <> '') and (Kept.IndexOf(FileName) < 0) and
+        (Pos('/', FileName) <> 1) and (Pos('\', FileName) = 0) and
+        (Pos(':', FileName) = 0) and (Pos('..', FileName) = 0) then
+      begin
+        StringChangeEx(FileName, '/', '\', True);
+        Path := ExpandConstant('{app}\') + FileName;
+        if FileExists(Path) then
+        begin
+          if DeleteFile(Path) then
+            Log('Removed obsolete file: ' + Path)
+          else
+            Log('Could not remove obsolete file: ' + Path);
+          // Goes only when it is empty.
+          RemoveDir(ExtractFileDir(Path));
+        end;
+      end;
+    end;
+  finally
+    Kept.Free;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Manifest: String;
+  NewPackageFiles: TArrayOfString;
+begin
+  Manifest := ExpandConstant('{app}\{#ManifestName}');
+  if CurStep = ssInstall then
+  begin
+    if not LoadStringsFromFile(Manifest, OldPackageFiles) then
+      SetArrayLength(OldPackageFiles, 0);
+  end
+  else if CurStep = ssPostInstall then
+  begin
+    if LoadStringsFromFile(Manifest, NewPackageFiles) then
+      RemoveObsoleteFiles(NewPackageFiles);
+  end;
+end;
+
 // Settings live outside the program folder, so uninstalling keeps them unless
 // the user says otherwise. Drivers and the VIIPER backend have their own
 // uninstallers; see the README.

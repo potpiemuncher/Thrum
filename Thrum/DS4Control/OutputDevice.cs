@@ -33,5 +33,11 @@ namespace DS4Windows
         public abstract void RemoveFeedbacks();
 
         public abstract void RemoveFeedback(int inIdx);
+
+        /// <summary>
+        /// True when the device is attached to a slot but no longer works and
+        /// cannot come back: it has to be created again.
+        /// </summary>
+        internal virtual bool IsLost => false;
     }
 }

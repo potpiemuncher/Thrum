@@ -10353,7 +10353,7 @@ namespace DS4Windows
             RSRotation[device] = 0.0;
 
             SXDeadzone[device] = SZDeadzone[device] = DEFAULT_SX_TILT_DEADZONE;
-            SXMaxzone[device] = SZMaxzone[device] = DEFAULT_RUMBLE;
+            SXMaxzone[device] = SZMaxzone[device] = DEFAULT_SX_TILT_MAXZONE;
             SXAntiDeadzone[device] = SZAntiDeadzone[device] = 0.0;
             l2Sens[device] = r2Sens[device] = DEFAULT_ANALOG_SENS;
             LSSens[device] = RSSens[device] = DEFAULT_ANALOG_SENS;
@@ -10363,6 +10363,34 @@ namespace DS4Windows
             scrollSensitivity[device] = 0;
             touchpadInvert[device] = 0;
             btPollRate[device] = DEFAULT_DS4_BT_POLL_RATE;
+
+            // Every setting a profile stores has to be here. One that is missed
+            // keeps the previous profile's value in a new or older profile.
+            // ProfilePersistenceTests fails when one is missing.
+            leftStickDriftXAxis[device] = leftStickDriftYAxis[device] = 0;
+            rightStickDriftXAxis[device] = rightStickDriftYAxis[device] = 0;
+            debouncingMs[device] = 0;
+            inverseRumbleMotors[device] = false;
+            useDs3PitchRollSim[device] = false;
+            outputVirtualTriggerButtons[device] = true;
+            outputDS4TriggerMode[device] = DEFAULT_DS4_TRIGGER_OUTPUT;
+
+            dualSenseRumbleEmulationMode[device] = DualSenseDevice.RumbleEmulationMode.Accurate;
+            useGenericRumbleRescaleForDualSenses[device] = false;
+            dualSenseHapticPowerLevel[device] = 0;
+            dualSenseEnableSpeakerOutput[device] = false;
+            dualSenseHeadsetOnlyAudio[device] = false;
+            dualSenseSpeakerVolume[device] = 128;
+            dualSenseSpeakerCompression[device] = 0;
+            dualSenseSpeakerBassBoost[device] = 0;
+            dualSenseHeadphoneVolume[device] = 128;
+            dualSenseMicrophoneVolume[device] = 128;
+            dualSenseMicrophoneNoiseSuppression[device] = 1;
+            dualSenseAudioCaptureEndpointId[device] = string.Empty;
+            dualSenseAudioSpeakerEndpointId[device] = string.Empty;
+            dualSenseEnableMicrophonePassthrough[device] = false;
+            dualSenseMicrophoneCaptureEndpointId[device] = string.Empty;
+            dualSenseMicrophoneOutputEndpointId[device] = string.Empty;
 
             lsOutputSettings[device].ResetSettings();
             rsOutputSettings[device].ResetSettings();
@@ -10427,6 +10455,8 @@ namespace DS4Windows
             gyroMouseInfo[device].Reset();
 
             gyroMouseHorizontalAxis[device] = 0;
+            gyroMouseStickHorizontalAxis[device] = 0;
+            gyroMouseDZ[device] = MouseCursor.GYRO_MOUSE_DEADZONE;
             gyroMouseToggle[device] = false;
             //squStickInfo[device].lsMode = false;
             //squStickInfo[device].rsMode = false;
@@ -10436,12 +10466,23 @@ namespace DS4Windows
             lsAntiSnapbackInfo[device].timeout = StickAntiSnapbackInfo.DEFAULT_TIMEOUT;
             lsAntiSnapbackInfo[device].delta = StickAntiSnapbackInfo.DEFAULT_DELTA;
             lsAntiSnapbackInfo[device].enabled = StickAntiSnapbackInfo.DEFAULT_ENABLED;
+            rsAntiSnapbackInfo[device].timeout = StickAntiSnapbackInfo.DEFAULT_TIMEOUT;
+            rsAntiSnapbackInfo[device].delta = StickAntiSnapbackInfo.DEFAULT_DELTA;
+            rsAntiSnapbackInfo[device].enabled = StickAntiSnapbackInfo.DEFAULT_ENABLED;
             setLsOutCurveMode(device, 0);
             setRsOutCurveMode(device, 0);
             setL2OutCurveMode(device, 0);
             setR2OutCurveMode(device, 0);
             setSXOutCurveMode(device, 0);
             setSZOutCurveMode(device, 0);
+            // Only the saved text. The input thread may still be reading the
+            // table, which is rebuilt when a custom curve is chosen.
+            lsOutBezierCurveObj[device].CustomDefinition = string.Empty;
+            rsOutBezierCurveObj[device].CustomDefinition = string.Empty;
+            l2OutBezierCurveObj[device].CustomDefinition = string.Empty;
+            r2OutBezierCurveObj[device].CustomDefinition = string.Empty;
+            sxOutBezierCurveObj[device].CustomDefinition = string.Empty;
+            szOutBezierCurveObj[device].CustomDefinition = string.Empty;
             trackballMode[device] = DEFAULT_TRACKBALL_MODE;
             trackballFriction[device] = DEFAULT_TRACKBALL_FRICTION;
             touchpadAbsMouse[device].Reset();
@@ -10449,6 +10490,7 @@ namespace DS4Windows
             touchMStickInfo[device].Reset();
             touchpadButtonMode[device] = TouchButtonActivationMode.Click;
             outputDevType[device] = DEFAULT_OUT_CONT_TYPE;
+            previousOutputDevType[device] = OutContType.None;
             audioHapticsSettings[device] = new AudioHapticsProfileSettings();
             triggerLabSettings[device] = new TriggerLabProfileSettings();
             ds4Mapping = false;

@@ -5443,7 +5443,12 @@ namespace DS4Windows
         /// lifetime object that created a port detaches that exact port).
         /// </para>
         /// </summary>
-        public static ViiperImportObservation ObserveLocalImports()
+        public static ViiperImportObservation ObserveLocalImports() =>
+            ObserveLocalImports(TryRunUsbip);
+
+        /// <summary>The same pass with the usbip client given, for tests.</summary>
+        internal static ViiperImportObservation ObserveLocalImports(
+            UsbipRunner runUsbip)
         {
             HashSet<int> activePorts;
             lock (ActivePortsLock)
@@ -5466,7 +5471,7 @@ namespace DS4Windows
             {
                 int queryFailuresBefore = failedQueries;
                 IReadOnlyList<UsbipPortBlock> ports =
-                    GetImportedPorts(RecordQueryFailure);
+                    GetImportedPorts(RecordQueryFailure, runUsbip);
                 if (failedQueries == queryFailuresBefore)
                 {
                     observed = true;
@@ -5575,7 +5580,7 @@ namespace DS4Windows
                 for (int attempt = 0; attempt < 15; attempt++)
                 {
                     IReadOnlyList<UsbipPortBlock> ports =
-                        GetImportedPorts(RecordQueryFailure);
+                        GetImportedPorts(RecordQueryFailure, TryRunUsbip);
                     int match = SelectUniqueLocalBusidMatch(ports, remoteBusId,
                         out int matchCount);
                     if (match >= 0)
@@ -5783,39 +5788,42 @@ namespace DS4Windows
             if (!TryRunUsbip(new[] { "detach", "-p", port.ToString() }, out _, out string error,
                 out int exitCode))
             {
-                if (string.IsNullOrWhiteSpace(error))
-                {
-                    // At sign-out usbip.exe is often ended by Windows before it
-                    // prints anything; the line used to end in an empty reason.
-                    error = $"usbip.exe exited with code 0x{exitCode:X8} and printed nothing";
-                }
-
-                AppLogger.LogToGui($"VIIPER could not detach usbip port {port} ({reason}): {error}", true);
+                AppLogger.LogToGui($"VIIPER could not detach usbip port {port} ({reason}): {DescribeUsbipFailure(error, exitCode)}", true);
                 return;
             }
 
             AppLogger.LogToGui($"VIIPER detached usbip port {port} ({reason}).", false);
         }
 
+        /// <summary>
+        /// What usbip.exe said, or its exit code when it said nothing. At
+        /// sign-out Windows often ends it before it prints anything.
+        /// </summary>
+        private static string DescribeUsbipFailure(string error, int exitCode) =>
+            string.IsNullOrWhiteSpace(error)
+                ? $"usbip.exe exited with code 0x{exitCode:X8} and printed nothing"
+                : error;
+
         private static IReadOnlyList<UsbipPortBlock> GetImportedPorts() =>
-            GetImportedPorts(error => WarnPortQueryFailures(1, error));
+            GetImportedPorts(error => WarnPortQueryFailures(1, error),
+                TryRunUsbip);
 
         /// <summary>
         /// Lists the imported usbip ports. A failed query is handed to
         /// <paramref name="onQueryError"/> rather than logged here, so retry
         /// loops can fold identical failures into one warning instead of one
         /// per attempt (Phase 2 VM validation, incidental defect 2).
+        ///
+        /// <para>Every failure is reported, one without any text included: a
+        /// silent failure used to pass for "no ports are imported".</para>
         /// </summary>
         private static IReadOnlyList<UsbipPortBlock> GetImportedPorts(
-            Action<string> onQueryError)
+            Action<string> onQueryError, UsbipRunner runUsbip)
         {
-            if (!TryRunUsbip(new[] { "port" }, out string output, out string error))
+            if (!runUsbip(new[] { "port" }, out string output, out string error,
+                out int exitCode))
             {
-                if (!string.IsNullOrWhiteSpace(error))
-                {
-                    onQueryError(error);
-                }
-
+                onQueryError(DescribeUsbipFailure(error, exitCode));
                 return Array.Empty<UsbipPortBlock>();
             }
 
@@ -5938,10 +5946,9 @@ namespace DS4Windows
             return int.TryParse(trimmed.Substring(start, colon - start), out port);
         }
 
-        private static bool TryRunUsbip(string[] arguments, out string output, out string error)
-        {
-            return TryRunUsbip(arguments, out output, out error, out _);
-        }
+        /// <summary>Runs usbip.exe. False when it could not run or failed.</summary>
+        internal delegate bool UsbipRunner(string[] arguments,
+            out string output, out string error, out int exitCode);
 
         private static bool TryRunUsbip(string[] arguments, out string output, out string error,
             out int exitCode)

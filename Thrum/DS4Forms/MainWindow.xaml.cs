@@ -3375,17 +3375,21 @@ Suspend support not enabled.", true);
         {
             if (WindowState != WindowState.Minimized && preserveSize && !IsInitialShow)
             {
-                var result = WindowPlacementHelper.GetPlacement(this);
-                Global.FormWidth = result.Right - result.Left;
-                Global.FormHeight = result.Bottom - result.Top;
+                if (WindowPlacementHelper.TryGetPlacement(this, out var result))
+                {
+                    Global.FormWidth = result.Right - result.Left;
+                    Global.FormHeight = result.Bottom - result.Top;
+                }
             }
         }
 
         private void MainDS4Window_LocationChanged(object sender, EventArgs e)
         {
-            var result = WindowPlacementHelper.GetPlacement(this);
-            Global.FormLocationX = result.Left;
-            Global.FormLocationY = result.Top;
+            if (WindowPlacementHelper.TryGetPlacement(this, out var result))
+            {
+                Global.FormLocationX = result.Left;
+                Global.FormLocationY = result.Top;
+            }
         }
 
         private void SwipeTouchCk_Click(object sender, RoutedEventArgs e)

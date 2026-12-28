@@ -356,16 +356,10 @@ namespace DS4WinWPF
             skipSave = false;
 
             StartupDiag(logger, "Global.LoadActions begin");
-            if (!DS4Windows.Global.LoadActions())
-            {
-                StartupDiag(logger, "Global.LoadActions failed; CreateStdActions begin");
-                DS4Windows.Global.CreateStdActions();
-                StartupDiag(logger, "CreateStdActions end");
-            }
-            else
-            {
-                StartupDiag(logger, "Global.LoadActions end success");
-            }
+            // This used to append "Disconnect Controller" to every profile file
+            // when the actions could not be loaded, again at each launch.
+            bool actionsLoaded = DS4Windows.Global.LoadActions();
+            StartupDiag(logger, $"Global.LoadActions end loaded={actionsLoaded}");
 
             // Have app use selected culture
             SetUICulture(DS4Windows.Global.UseLang);

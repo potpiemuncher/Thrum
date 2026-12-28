@@ -1489,44 +1489,6 @@ namespace DS4Windows
             catch { /* Skip setting culture that we cannot set */ }
         }
 
-        public static void CreateStdActions()
-        {
-            XmlDocument xDoc = new XmlDocument();
-            try
-            {
-                string[] profiles = Directory.GetFiles(appdatapath + @"\Profiles\");
-                string s = string.Empty;
-                //foreach (string s in profiles)
-                for (int i = 0, proflen = profiles.Length; i < proflen; i++)
-                {
-                    s = profiles[i];
-                    if (Path.GetExtension(s) == ".xml")
-                    {
-                        xDoc.Load(s);
-                        XmlNode el = xDoc.SelectSingleNode("DS4Windows/ProfileActions");
-                        if (el != null)
-                        {
-                            if (string.IsNullOrEmpty(el.InnerText))
-                                el.InnerText = "Disconnect Controller";
-                            else
-                                el.InnerText += "/Disconnect Controller";
-                        }
-                        else
-                        {
-                            XmlNode Node = xDoc.SelectSingleNode("DS4Windows");
-                            el = xDoc.CreateElement("ProfileActions");
-                            el.InnerText = "Disconnect Controller";
-                            Node.AppendChild(el);
-                        }
-
-                        xDoc.Save(s);
-                        LoadActions();
-                    }
-                }
-            }
-            catch { }
-        }
-
         public static bool CreateAutoProfiles(string m_Profile)
         {
             bool Saved = true;
@@ -2920,28 +2882,34 @@ namespace DS4Windows
             return m_Config.containsCustomExtras[deviceNum];
         }
 
-        public static void SaveAction(string name, string controls, int mode,
+        /// <returns>False when the list could not be written.</returns>
+        public static bool SaveAction(string name, string controls, int mode,
             string details, bool edit, double delayTime = 0.0, string extras = "")
         {
-            m_Config.SaveActionNew(name, controls, mode, details, edit, delayTime, extras);
+            bool saved = m_Config.SaveActionNew(name, controls, mode, details, edit, delayTime, extras);
             //m_Config.SaveAction(name, controls, mode, details, edit, extras);
             //m_Config.SaveActions();
             Mapping.actionDone.Clear();
             Mapping.actionDone.Add(new Mapping.ActionState());
+            return saved;
         }
 
-        public static void SaveActions()
+        /// <returns>False when the list could not be written.</returns>
+        public static bool SaveActions()
         {
-            m_Config.SaveActions();
+            bool saved = m_Config.SaveActions();
             Mapping.actionDone.Clear();
             Mapping.actionDone.Add(new Mapping.ActionState());
+            return saved;
         }
 
-        public static void RemoveAction(string name)
+        /// <returns>False when the list could not be written.</returns>
+        public static bool RemoveAction(string name)
         {
-            m_Config.RemoveAction(name);
+            bool saved = m_Config.RemoveAction(name);
             Mapping.actionDone.Clear();
             Mapping.actionDone.Add(new Mapping.ActionState());
+            return saved;
         }
 
         public static bool LoadActions() => m_Config.LoadActions();
@@ -9295,22 +9263,12 @@ namespace DS4Windows
                 //Trace.WriteLine(testStr);
             }
 
-            try
-            {
-                using (StreamWriter sw = new StreamWriter(output_path, false))
-                {
-                    sw.Write(testStr);
-                }
-            }
-            catch (UnauthorizedAccessException)
-            {
-                saved = false;
-            }
+            saved = SafeFileWriter.TryWriteAllText(output_path, testStr);
 
             return saved;
         }
 
-        public void SaveActionNew(string name, string controls, int mode, string details, bool edit, double delayTime = 0.0, string extras = "")
+        public bool SaveActionNew(string name, string controls, int mode, string details, bool edit, double delayTime = 0.0, string extras = "")
         {
             SpecialAction tempAction = null;
 
@@ -9365,7 +9323,7 @@ namespace DS4Windows
                 actions.Add(tempAction);
             }
 
-            SaveActions();
+            return SaveActions();
         }
 
         public bool SaveAction(string name, string controls, int mode, string details, bool edit, string extras = "")
@@ -9457,7 +9415,7 @@ namespace DS4Windows
             return saved;
         }
 
-        public void RemoveAction(string name)
+        public bool RemoveAction(string name)
         {
             int tempIndex = actions.FindIndex(item => item.name == name);
             if (tempIndex != -1)
@@ -9465,7 +9423,7 @@ namespace DS4Windows
                 actions.RemoveAt(tempIndex);
             }
 
-            SaveActions();
+            return SaveActions();
 
             //m_Xdoc.Load(m_Actions);
             //XmlNode Node = m_Xdoc.SelectSingleNode("Actions");
@@ -9480,38 +9438,27 @@ namespace DS4Windows
 
         public bool LoadActions()
         {
-            bool loaded = true;
-
-            actions.Clear();
             Mapping.actionDone.Clear();
 
-            //string configFile = Path.Combine(Global.appdatapath, "Actions.xml");
-            if (!File.Exists(m_Actions))
+            // A damaged file is set aside and a new one started. It used to stay
+            // where it was, so every launch failed on it again.
+            SettingsFileStatus status = SettingsFileRecovery.Load(m_Actions,
+                "The special actions list (Actions.xml)", text =>
+                {
+                    actions.Clear();
+                    XmlSerializer serializer = new XmlSerializer(typeof(ActionsDTO));
+                    using StringReader sr = new StringReader(text);
+                    ActionsDTO dto = serializer.Deserialize(sr) as ActionsDTO;
+                    dto.MapTo(this);
+                }, setAsideDamaged: true, out _);
+            if (status == SettingsFileStatus.Loaded)
             {
-                actions.Add(new SpecialAction("Disconnect Controller", "PS/Options", "DisconnectBT", "0"));
-                loaded = SaveActions();
-                return loaded;
+                return true;
             }
 
-            XmlSerializer serializer = new XmlSerializer(typeof(ActionsDTO));
-            using StreamReader sr = new StreamReader(m_Actions);
-            try
-            {
-                ActionsDTO dto = serializer.Deserialize(sr) as ActionsDTO;
-                dto.MapTo(this);
-            }
-            catch (InvalidOperationException e)
-            {
-                AppLogger.LogToGui($"Actions.xml contains invalid data. Could not be read. {e.InnerException.Message}", false);
-                loaded = false;
-            }
-            catch (XmlException e)
-            {
-                AppLogger.LogToGui($"Actions.xml could not be read. Invalid XML syntax. {e.InnerException.Message}", false);
-                loaded = false;
-            }
-
-            return loaded;
+            actions.Clear();
+            actions.Add(new SpecialAction("Disconnect Controller", "PS/Options", "DisconnectBT", "0"));
+            return status != SettingsFileStatus.Unavailable && SaveActions();
 
             //bool saved = true;
             //if (!File.Exists(Global.appdatapath + "\\Actions.xml"))
@@ -9651,18 +9598,7 @@ namespace DS4Windows
                 //Trace.WriteLine(testStr);
             }
 
-            try
-            {
-                using (StreamWriter sw = new StreamWriter(output_path, false))
-                {
-                    sw.Write(testStr);
-                }
-            }
-            catch (UnauthorizedAccessException)
-            {
-                AppLogger.LogToGui("Unauthorized Access - Save failed to path: " + m_linkedProfiles, false);
-                saved = false;
-            }
+            saved = SafeFileWriter.TryWriteAllText(output_path, testStr);
 
             return saved;
 
@@ -9690,34 +9626,23 @@ namespace DS4Windows
 
         public bool LoadLinkedProfiles()
         {
-            bool loaded = true;
-            if (File.Exists(m_linkedProfiles))
-            {
-                XmlSerializer serializer = new XmlSerializer(typeof(LinkedProfilesDTO));
-                using StreamReader sr = new StreamReader(m_linkedProfiles);
-                try
+            // No file is the normal state until a profile is linked to a
+            // controller; logging it put an error-sounding line in every
+            // launch's log.
+            SettingsFileStatus status = SettingsFileRecovery.Load(m_linkedProfiles,
+                "The list of linked profiles (LinkedProfiles.xml)", text =>
                 {
+                    XmlSerializer serializer = new XmlSerializer(typeof(LinkedProfilesDTO));
+                    using StringReader sr = new StringReader(text);
                     LinkedProfilesDTO dto = serializer.Deserialize(sr) as LinkedProfilesDTO;
                     dto.MapTo(this);
-                }
-                catch (InvalidOperationException e)
-                {
-                    AppLogger.LogToGui($"LinkedProfiles.xml contains invalid data. Could not be read. {(e.InnerException ?? e).Message}", false);
-                }
-                catch (XmlException e)
-                {
-                    AppLogger.LogToGui($"LinkedProfiles.xml could not be read. Invalid XML syntax. {(e.InnerException ?? e).Message}", false);
-                }
-            }
-            else
+                }, setAsideDamaged: false, out string error);
+            if (status == SettingsFileStatus.Damaged)
             {
-                // No file is the normal state until a profile is linked to a
-                // controller; logging it put an error-sounding line in every
-                // launch's log.
-                loaded = false;
+                AppLogger.LogToGui($"LinkedProfiles.xml could not be read, so no profile is linked to a controller: {error}", true);
             }
 
-            return loaded;
+            return status == SettingsFileStatus.Loaded;
 
             //bool loaded = true;
             //if (File.Exists(m_linkedProfiles))
@@ -9789,18 +9714,7 @@ namespace DS4Windows
                     //Trace.WriteLine(testStr);
                 }
 
-                try
-                {
-                    using (StreamWriter sw = new StreamWriter(output_path, false))
-                    {
-                        sw.Write(testStr);
-                    }
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    AppLogger.LogToGui("Unauthorized Access - Save failed to path: " + m_linkedProfiles, false);
-                    saved = false;
-                }
+                saved = SafeFileWriter.TryWriteAllText(output_path, testStr);
             }
             else
             {
@@ -9870,7 +9784,7 @@ namespace DS4Windows
             configXdoc.AppendChild(Node);
 
             try { configXdoc.Save(m_controllerConfigs); }
-            catch (UnauthorizedAccessException) { AppLogger.LogToGui("Unauthorized Access - Save failed to path: " + m_controllerConfigs, false); saved = false; }
+            catch (Exception e) when (e is UnauthorizedAccessException || e is IOException) { AppLogger.LogToGui("Unauthorized Access - Save failed to path: " + m_controllerConfigs, false); saved = false; }
 
             return saved;
         }

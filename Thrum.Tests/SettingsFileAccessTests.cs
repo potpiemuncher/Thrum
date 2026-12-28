@@ -188,6 +188,41 @@ public class SettingsFileAccessTests
     }
 
     [TestMethod]
+    [DataRow("locked")]
+    [DataRow("<DS4Windows config_version=\"5\"><idleDisc")]
+    [DataRow("<DS4Windows config_version=\"5\"><Color>bad,0,0</Color></DS4Windows>")]
+    [DataRow("<DS4Windows config_version=\"3\"><GyroSmo")]
+    public void AFailedLoadLeavesTheWholeSlotAsItWas(string content)
+    {
+        File.WriteAllText(ProfilePathOf("Broken"), content);
+        WriteProfile("Game", 700);
+        BackingStore store = new BackingStore();
+        Assert.IsTrue(LoadProfile(store, 0, "Game"));
+        store.rumble[0] = 77;
+        store.gyroMouseInfo[0].minCutoff = 3.5;
+        store.profileActions[0].Add("Mine");
+        store.profileActionCount[0] = 1;
+        store.ds4settings[0][3].UpdateSettings(false, 65, "20,0,0,0,0,0,0,0,0", DS4KeyType.ScanCode);
+        string bindings = ProfilePersistenceTests.Save(store, 0);
+        Dictionary<string, object> before = ProfilePersistenceTests.Snapshot(store, 0);
+
+        // No service: touching the controller would throw.
+        store.profilePath[0] = "Broken";
+        using (content == "locked" ? Lock(ProfilePathOf("Broken")) : null)
+        {
+            Assert.IsFalse(store.LoadProfileNew(0, false, null, "", true, true));
+        }
+
+        Dictionary<string, object> after = ProfilePersistenceTests.Snapshot(store, 0);
+        CollectionAssert.AreEqual(new[] { "profilePath", "unreadProfile" },
+            before.Keys.Where(key => !Equals(before[key], after[key])).OrderBy(key => key).ToArray(),
+            "Only the requested name and the failure may be recorded");
+        Assert.AreEqual(bindings, ProfilePersistenceTests.Save(store, 0));
+        StringAssert.Contains(bindings, ">65<");
+        CollectionAssert.AreEqual(new[] { "Mine" }, store.profileActions[0]);
+    }
+
+    [TestMethod]
     public void AnOldFormatBackupDoesNotCreateAnExtraProfile()
     {
         File.WriteAllText(ProfilePathOf("Game"), "");

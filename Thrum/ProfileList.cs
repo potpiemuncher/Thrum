@@ -90,6 +90,20 @@ namespace DS4WinWPF
             }
         }
 
+        /// <summary>Deletes the profile's file and takes it off the list.</summary>
+        /// <returns>False when the file could not be deleted. The profile then
+        /// stays on the list; it would be back after a restart anyway.</returns>
+        public bool DeleteProfile(ProfileEntity profile)
+        {
+            if (!profile.DeleteFile())
+            {
+                return false;
+            }
+
+            profileListCol.Remove(profile);
+            return true;
+        }
+
         public void RemoveProfile(string profile)
         {
             var selectedEntity = profileListCol.SingleOrDefault(x => x.Name == profile);

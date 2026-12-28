@@ -105,12 +105,12 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             fullColor = Color.FromArgb(255, byte.Parse(details[6]), byte.Parse(details[7]), byte.Parse(details[8]));
         }
 
-        public void SaveAction(SpecialAction action, bool edit = false)
+        public bool SaveAction(SpecialAction action, bool edit = false)
         {
             string details = $"{delay.ToString("#.##", Global.configFileDecimalCulture)}|{notification}|{lightbar}|{emptyColor.R}|{emptyColor.G}|{emptyColor.B}|" +
                 $"{fullColor.R}|{fullColor.G}|{fullColor.B}";
 
-            Global.SaveAction(action.name, action.controls, 6, details, edit, delay);
+            return Global.SaveAction(action.name, action.controls, 6, details, edit, delay);
         }
 
         public override bool IsValid(SpecialAction action)
@@ -123,14 +123,16 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
 
             if (!notification && !lightbar)
             {
-                notificationErrors.Add("Need status option");
-                lightbarErrors.Add("Need status option");
+                valid = false;
+                notificationErrors.Add("Choose a notification, the lightbar or both to show the battery, then save again.");
+                lightbarErrors.Add("Choose a notification, the lightbar or both to show the battery, then save again.");
             }
             else if (lightbar)
             {
                 if (emptyColor == fullColor)
                 {
-                    lightbarErrors.Add("Need to set two different colors");
+                    valid = false;
+                    lightbarErrors.Add("Choose two different colors for an empty and a full battery, then save again.");
                 }
             }
 

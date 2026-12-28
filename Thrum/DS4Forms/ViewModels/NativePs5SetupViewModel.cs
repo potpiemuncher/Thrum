@@ -283,7 +283,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             ? "Saved. Continue is now available."
             : "Saved immediately to settings as \"Use virtual controllers " +
               "(experimental kernel driver)\". Audio and microphone endpoints " +
-              "are a separate, later choice.";
+              "are on by default; you can turn them off in step 4.";
 
         public string AcknowledgementNoteKind =>
             inputs.Acknowledged ? "Success" : "Muted";

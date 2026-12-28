@@ -134,8 +134,15 @@ namespace DS4WinWPF.DS4Forms
             return ViiperSetupManager.GetStatus(tryStartServer: false);
         }
 
-        public bool LaunchViiperInstaller(ViiperPrerequisiteStatus status) =>
-            ViiperSetupManager.LaunchInstaller(status, Owner);
+        public bool LaunchViiperInstaller(ViiperPrerequisiteStatus status,
+            out string message) =>
+            ViiperSetupManager.TryLaunchInstaller(status, Owner, out message, out _);
+
+        public event EventHandler<ViiperInstallerFinishedEventArgs> ViiperInstallerFinished
+        {
+            add => ViiperSetupManager.InstallerFinished += value;
+            remove => ViiperSetupManager.InstallerFinished -= value;
+        }
 
         public bool ViiperExperimentalAcknowledged =>
             Global.ViiperExperimentalAcknowledged;

@@ -56,7 +56,9 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
 
         public void LoadAction(SpecialAction action)
         {
-            macro = action.macro;
+            // A copy: recording writes into this list, and Cancel must leave the
+            // saved action as it was.
+            macro = new List<int>(action.macro);
             if (action.macro.Count > 0)
             {
                 MacroParser macroParser = new MacroParser(action.macro.ToArray());
@@ -85,7 +87,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             return settings;
         }
 
-        public void SaveAction(SpecialAction action, bool edit = false)
+        public bool SaveAction(SpecialAction action, bool edit = false)
         {
             List<string> extrasList = new List<string>();
             extrasList.Add(useScanCode ? "Scan Code" : null);
@@ -93,7 +95,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             extrasList.Add(syncRun ? "Sync" : null);
             extrasList.Add(keepKeyState ? "KeepKeyState" : null);
             extrasList.Add(repeatHeld ? "Repeat" : null);
-            Global.SaveAction(action.name, action.controls, 1, string.Join("/", macro), edit,
+            return Global.SaveAction(action.name, action.controls, 1, string.Join("/", macro), edit,
                 extras: string.Join("/", extrasList.Where(s => !string.IsNullOrEmpty(s))));
         }
 
@@ -120,7 +122,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             if (macro.Count == 0)
             {
                 valid = false;
-                macroErrors.Add("No macro defined");
+                macroErrors.Add("Record a macro first, then save again.");
                 errors["Macro"] = macroErrors;
                 RaiseErrorsChanged("Macro");
             }

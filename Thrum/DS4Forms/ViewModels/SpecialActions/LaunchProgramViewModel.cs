@@ -106,9 +106,9 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             arguments = action.extra;
         }
 
-        public void SaveAction(SpecialAction action, bool edit = false)
+        public bool SaveAction(SpecialAction action, bool edit = false)
         {
-            Global.SaveAction(action.name, action.controls, 2, $"{filepath}?{delay.ToString("#.##", Global.configFileDecimalCulture)}", edit, delay, arguments);
+            return Global.SaveAction(action.name, action.controls, 2, $"{filepath}?{delay.ToString("#.##", Global.configFileDecimalCulture)}", edit, delay, arguments);
         }
 
         public override bool IsValid(SpecialAction action)
@@ -123,11 +123,12 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
                 // Saving with no program chosen stored "?0" as the path, and
                 // before that crashed the app on a null path.
                 valid = false;
-                filepathErrors.Add("Filepath empty");
+                filepathErrors.Add("Choose the program to launch with Browse, then save again.");
             }
             else if (!File.Exists(filepath))
             {
-                filepathErrors.Add("File at path does not exist");
+                valid = false;
+                filepathErrors.Add($"Thrum cannot find \"{filepath}\". Choose the program again with Browse, then save again.");
             }
 
             if (filepathErrors.Count > 0)

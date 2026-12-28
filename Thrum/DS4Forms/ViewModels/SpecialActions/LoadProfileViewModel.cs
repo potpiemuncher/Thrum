@@ -76,7 +76,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             UnloadEnabledChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        public void SaveAction(SpecialAction action, bool edit = false)
+        public bool SaveAction(SpecialAction action, bool edit = false)
         {
             if (profileIndex > 0)
             {
@@ -86,10 +86,12 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
                     action.ucontrols = string.Empty;
                 }
 
-                Global.SaveAction(action.name, action.controls, 3, profilename, edit,
+                return Global.SaveAction(action.name, action.controls, 3, profilename, edit,
                     extras: action.ucontrols +
                     (autoUntrigger ? (action.ucontrols.Length > 0 ? "/" : "") + "AutomaticUntrigger" : ""));
             }
+
+            return false;
         }
 
         public override bool IsValid(SpecialAction action)
@@ -99,9 +101,11 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             bool valid = true;
             List<string> profileIndexErrors = new List<string>();
 
-            if (profileIndex == 0)
+            // The list selects nothing (-1) when the chosen profile is deleted.
+            if (profileIndex <= 0)
             {
-                profileIndexErrors.Add("No profile given");
+                valid = false;
+                profileIndexErrors.Add("Choose the profile to load, then save again.");
                 errors["ProfileIndex"] = profileIndexErrors;
                 RaiseErrorsChanged("ProfileIndex");
             }

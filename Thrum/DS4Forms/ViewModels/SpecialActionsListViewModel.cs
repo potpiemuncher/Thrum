@@ -176,13 +176,58 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             Global.CacheExtraProfileInfo(deviceNum);
         }
 
-        public void RemoveAction(SpecialActionItem item)
+        /// <summary>
+        /// Shows an edited action in the row of the old one, and gives the
+        /// profile its name, which may have changed.
+        /// </summary>
+        public void ReplaceAction(SpecialActionItem item, SpecialAction edited)
         {
-            Global.RemoveAction(item.SpecialAction.name);
+            SpecialActionItem newItem = CreateActionItem(edited);
+            newItem.Active = item.Active;
+            newItem.Index = item.Index;
+            // In one step: a removal renumbers the rows that follow, and an
+            // insertion does not put them back.
+            actionCol[item.Index] = newItem;
+            ExportEnabledActions();
+        }
+
+        /// <returns>False when the list could not be saved. The action is still
+        /// there then.</returns>
+        public bool RemoveAction(SpecialActionItem item)
+        {
+            if (!SpecialActionReferences.TryChange(() => Global.RemoveAction(item.SpecialAction.name)))
+            {
+                return false;
+            }
+
             int itemIndex = item.Index;
             actionCol.RemoveAt(itemIndex);
             Global.ProfileActions[deviceNum].Remove(item.SpecialAction.name);
-            Global.CacheExtraProfileInfo(deviceNum);
+            SpecialActionReferences.RefreshSlots();
+            return true;
+        }
+
+        internal const string SaveFailedAdvice =
+            "Check that the disk is not full and that another program is not using Actions.xml, then try again.";
+
+        /// <summary>
+        /// The list is shared, so this deletes the action everywhere at once and
+        /// Cancel in the profile editor does not bring it back.
+        /// </summary>
+        internal static string RemoveQuestion(string actionName, List<string> otherProfiles)
+        {
+            const int shown = 8;
+            string question = $"Remove \"{actionName}\"?\n\n" +
+                "It is deleted for every profile right away, and closing this profile without saving does not bring it back.";
+            if (otherProfiles.Count == 0)
+            {
+                return question;
+            }
+
+            string names = string.Join("\n", otherProfiles.Take(shown));
+            int more = otherProfiles.Count - shown;
+            return question + $"\n\nOther profiles that use it:\n{names}" +
+                (more > 0 ? $"\nand {more} more" : string.Empty);
         }
     }
 

@@ -26,7 +26,6 @@ using System.IO.MemoryMappedFiles;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -186,7 +185,14 @@ namespace DS4WinWPF
             // Create the Event handle
             try
             {
-                threadComEvent = CreateSingleAppComEvent();
+                if (!SingleInstance.TryClaim(SingleAppComEventName, out threadComEvent))
+                {
+                    // Another copy started at the same moment and was first. It
+                    // has been told to come forward.
+                    runShutdown = false;
+                    Current.Shutdown();
+                    return;
+                }
             }
             catch (UnauthorizedAccessException)
             {
@@ -382,22 +388,6 @@ namespace DS4WinWPF
             StartupDiag(logger, "MainWindow.Show end");
             window.IsInitialShow = false;
             DS4Windows.ViiperSetupManager.AllowRestartAfterSetup();
-            string settingsNotice = DS4Windows.SettingsFileRecovery.TakePendingNotice();
-            if (settingsNotice != null)
-            {
-                if (window.IsVisible)
-                {
-                    MessageBox.Show(window, settingsNotice,
-                        DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
-                }
-                else
-                {
-                    MessageBox.Show(settingsNotice,
-                        DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
-                }
-            }
 
             // Set up hooks for IPC command calls
             HwndSource source = PresentationSource.FromVisual(window) as HwndSource;
@@ -423,6 +413,25 @@ namespace DS4WinWPF
             StartupDiag(logger, "MainWindow.LateChecks begin");
             window.LateChecks(parser);
             StartupDiag(logger, "MainWindow.LateChecks returned");
+
+            // Last: the controllers used to stay off until this was answered,
+            // which nobody does when the app starts with Windows.
+            string settingsNotice = DS4Windows.SettingsFileRecovery.TakePendingNotice();
+            if (settingsNotice != null)
+            {
+                if (window.IsVisible)
+                {
+                    MessageBox.Show(window, settingsNotice,
+                        DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+                else
+                {
+                    MessageBox.Show(settingsNotice,
+                        DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+            }
         }
 
         private Logger InitializeStartupLogger(bool firstRun)
@@ -680,29 +689,6 @@ namespace DS4WinWPF
             {
                 // Nothing more can be done while the process is going down.
             }
-        }
-
-        private static EventWaitHandle CreateSingleAppComEvent()
-        {
-            EventWaitHandleSecurity security = new EventWaitHandleSecurity();
-            EventWaitHandleRights appRights = EventWaitHandleRights.Synchronize |
-                EventWaitHandleRights.Modify |
-                EventWaitHandleRights.ReadPermissions;
-
-            SecurityIdentifier authenticatedUsersSid = new SecurityIdentifier(
-                WellKnownSidType.AuthenticatedUserSid, null);
-            security.AddAccessRule(new EventWaitHandleAccessRule(authenticatedUsersSid,
-                appRights, AccessControlType.Allow));
-
-            SecurityIdentifier currentUserSid = WindowsIdentity.GetCurrent().User;
-            if (currentUserSid != null)
-            {
-                security.AddAccessRule(new EventWaitHandleAccessRule(currentUserSid,
-                    EventWaitHandleRights.FullControl, AccessControlType.Allow));
-            }
-
-            return EventWaitHandleAcl.Create(false, EventResetMode.ManualReset,
-                SingleAppComEventName, out _, security);
         }
 
         private void App_DispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)

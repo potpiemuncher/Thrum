@@ -59,7 +59,7 @@ namespace DS4WinWPF.DS4Forms
 
         private ControllerDiagramKind controllerDiagramKind;
         private bool controllerDiagramSelectorReady;
-        private bool applyingEditorBindings;
+        private int shownOutputControllerIndex;
         private double controllerCoordinateScale = 1.0;
         private double controllerCoordinateOffsetX;
         private bool usingDualSenseDiagram =>
@@ -1267,18 +1267,18 @@ namespace DS4WinWPF.DS4Forms
 
             hoverIndexes[gyroZNBtn] = 33;
             hoverIndexes[gyroZPBtn] = 34;
-            hoverIndexes[gyroXNBtn] = 35;
-            hoverIndexes[gyroXPBtn] = 36;
+            hoverIndexes[gyroXNBtn] = mappingListVM.ControlIndexMap[DS4Controls.GyroXNeg];
+            hoverIndexes[gyroXPBtn] = mappingListVM.ControlIndexMap[DS4Controls.GyroXPos];
 
             hoverIndexes[swipeUpBtn] = 37;
             hoverIndexes[swipeDownBtn] = 38;
             hoverIndexes[swipeLeftBtn] = 39;
             hoverIndexes[swipeRightBtn] = 40;
 
-            hoverIndexes[fnlConBtn] = 41;
-            hoverIndexes[fnrConBtn] = 42;
-            hoverIndexes[brpConBtn] = 43;
-            hoverIndexes[blpConBtn] = 44;
+            hoverIndexes[fnlConBtn] = mappingListVM.ControlIndexMap[DS4Controls.FnL];
+            hoverIndexes[fnrConBtn] = mappingListVM.ControlIndexMap[DS4Controls.FnR];
+            hoverIndexes[brpConBtn] = mappingListVM.ControlIndexMap[DS4Controls.BRP];
+            hoverIndexes[blpConBtn] = mappingListVM.ControlIndexMap[DS4Controls.BLP];
         }
 
         private void PopulateHoverLocations()
@@ -1700,9 +1700,56 @@ namespace DS4WinWPF.DS4Forms
                 TimeSpan.FromMilliseconds(190)) { EasingFunction = easing });
         }
 
-        public void CancelEdit()
+        private readonly ProfileChangeTracker changeTracker = new ProfileChangeTracker();
+        private bool askingAboutChanges;
+
+        /// <summary>True when closing the editor now would lose something.</summary>
+        public bool HasUnsavedChanges =>
+            (currentProfile == null && !string.IsNullOrWhiteSpace(profileNameTxt.Text)) ||
+            changeTracker.HasChanged(CaptureProfileState());
+
+        private string CaptureProfileState() =>
+            ProfileChangeTracker.Capture(Global.store, deviceNum,
+                profileSettingsVM.TempConType, profileSettingsVM.TempBTPollRateIndex);
+
+        /// <summary>
+        /// Leaves the editor, asking first when there are unsaved changes. Every
+        /// way out comes here: Cancel, Back to Profiles, closing the window and
+        /// Exit in the tray.
+        /// </summary>
+        /// <returns>False when the editor stays open.</returns>
+        public bool TryClose()
         {
-            CancelBtn_Click(this, new RoutedEventArgs());
+            if (askingAboutChanges)
+            {
+                return false;
+            }
+
+            // A value still being typed is stored when its box loses the focus,
+            // which closing the window does not cause by itself.
+            saveBtn.Focus();
+
+            askingAboutChanges = true;
+            try
+            {
+                return UnsavedChangesFlow.LeaveEditor(HasUnsavedChanges,
+                    AskAboutChanges, SaveAndClose, DiscardAndClose);
+            }
+            finally
+            {
+                askingAboutChanges = false;
+            }
+        }
+
+        private UnsavedChangesChoice AskAboutChanges()
+        {
+            UnsavedChangesDialog dialog = new UnsavedChangesDialog(
+                currentProfile?.Name ?? profileNameTxt.Text)
+            {
+                Owner = Window.GetWindow(this),
+            };
+            dialog.ShowDialog();
+            return dialog.Choice;
         }
 
         public void DeactivateLiveReadings()
@@ -1774,9 +1821,13 @@ namespace DS4WinWPF.DS4Forms
             }
         }
 
+        public void ShowAutoProfilesPaused(bool paused) =>
+            autoProfilesPausedText.Visibility =
+                paused ? Visibility.Visible : Visibility.Collapsed;
+
         public void Reload(int device, ProfileEntity profile = null, bool profileAlreadyLoaded = false)
         {
-            ClearProfileSettingsBinding();
+            profileSettingsTabCon.DataContext = null;
             mappingListBox.DataContext = null;
             specialActionsTab.DataContext = null;
             lightbarRect.DataContext = null;
@@ -1832,29 +1883,18 @@ namespace DS4WinWPF.DS4Forms
             }
 
             conReadingsUserCon.EnableControl(false);
-            axialLSStickControl.UseDevice(Global.LSModInfo[device]);
-            axialRSStickControl.UseDevice(Global.RSModInfo[device]);
+            BindChildControls();
 
             specialActionsVM.LoadActions(currentProfile == null);
             mappingListVM.UpdateMappings();
             profileSettingsVM.UpdateLateProperties();
+            shownOutputControllerIndex = profileSettingsVM.TempControllerIndex;
             profileSettingsVM.PopulateTouchDisInver(touchDisInvertBtn.ContextMenu);
             profileSettingsVM.PopulateGyroMouseTrig(gyroMouseTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroMouseStickTrig(gyroMouseStickTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroSwipeTrig(gyroSwipeTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroControlsTrig(gyroControlsTrigBtn.ContextMenu);
-            // Binding the tab moves outConTypeCombo from its fallback index to
-            // the profile's output, which raises SelectionChanged. That is the
-            // editor loading, not the user choosing an output.
-            applyingEditorBindings = true;
-            try
-            {
-                profileSettingsTabCon.DataContext = profileSettingsVM;
-            }
-            finally
-            {
-                applyingEditorBindings = false;
-            }
+            profileSettingsTabCon.DataContext = profileSettingsVM;
             mappingListBox.DataContext = mappingListVM;
             specialActionsTab.DataContext = specialActionsVM;
             lightbarRect.DataContext = profileSettingsVM;
@@ -1893,16 +1933,13 @@ namespace DS4WinWPF.DS4Forms
             conReadingsUserCon.RsDriftX = profileSettingsVM.RightStickDriftXAxis;
             conReadingsUserCon.RsDriftY = profileSettingsVM.RightStickDriftYAxis;
 
-            axialLSStickControl.AxialVM.DeadZoneXChanged += UpdateReadingsLsDeadZoneX;
-            axialLSStickControl.AxialVM.DeadZoneYChanged += UpdateReadingsLsDeadZoneY;
-            axialRSStickControl.AxialVM.DeadZoneXChanged += UpdateReadingsRsDeadZoneX;
-            axialRSStickControl.AxialVM.DeadZoneYChanged += UpdateReadingsRsDeadZoneY;
-
             // Sort special action list by action name
             CollectionView view = (CollectionView)CollectionViewSource.GetDefaultView(specialActionsVM.ActionCol);
             view.SortDescriptions.Clear();
             view.SortDescriptions.Add(new SortDescription("ActionName", ListSortDirection.Ascending));
             view.Refresh();
+
+            changeTracker.MarkSaved(CaptureProfileState());
 
             if (profileSettingsVM.UseControllerReadout)
             {
@@ -1910,24 +1947,9 @@ namespace DS4WinWPF.DS4Forms
             }
         }
 
-        // Unbinding drops the output combo to its fallback index, which is a
-        // selection change too; it must not prompt like a user's choice.
-        private void ClearProfileSettingsBinding()
-        {
-            applyingEditorBindings = true;
-            try
-            {
-                profileSettingsTabCon.DataContext = null;
-            }
-            finally
-            {
-                applyingEditorBindings = false;
-            }
-        }
-
         private void StopEditorBindings()
         {
-            ClearProfileSettingsBinding();
+            profileSettingsTabCon.DataContext = null;
             mappingListBox.DataContext = null;
             specialActionsTab.DataContext = null;
             lightbarRect.DataContext = null;
@@ -1937,28 +1959,34 @@ namespace DS4WinWPF.DS4Forms
             axialRSStickControl.UnregisterDataContext();
         }
 
+        // The controls StopEditorBindings disconnects on their own. Applying a
+        // preset has to connect them again, or they stay dead until the editor
+        // is reopened.
+        private void BindChildControls()
+        {
+            touchButtonUC.RegisterDataContext();
+            axialLSStickControl.UseDevice(Global.LSModInfo[deviceNum]);
+            axialRSStickControl.UseDevice(Global.RSModInfo[deviceNum]);
+
+            axialLSStickControl.AxialVM.DeadZoneXChanged += UpdateReadingsLsDeadZoneX;
+            axialLSStickControl.AxialVM.DeadZoneYChanged += UpdateReadingsLsDeadZoneY;
+            axialRSStickControl.AxialVM.DeadZoneXChanged += UpdateReadingsRsDeadZoneX;
+            axialRSStickControl.AxialVM.DeadZoneYChanged += UpdateReadingsRsDeadZoneY;
+        }
+
         private void RefreshEditorBindings()
         {
+            BindChildControls();
             specialActionsVM.LoadActions(currentProfile == null);
             mappingListVM.UpdateMappings();
             profileSettingsVM.UpdateLateProperties();
+            shownOutputControllerIndex = profileSettingsVM.TempControllerIndex;
             profileSettingsVM.PopulateTouchDisInver(touchDisInvertBtn.ContextMenu);
             profileSettingsVM.PopulateGyroMouseTrig(gyroMouseTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroMouseStickTrig(gyroMouseStickTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroSwipeTrig(gyroSwipeTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroControlsTrig(gyroControlsTrigBtn.ContextMenu);
-            // Binding the tab moves outConTypeCombo from its fallback index to
-            // the profile's output, which raises SelectionChanged. That is the
-            // editor loading, not the user choosing an output.
-            applyingEditorBindings = true;
-            try
-            {
-                profileSettingsTabCon.DataContext = profileSettingsVM;
-            }
-            finally
-            {
-                applyingEditorBindings = false;
-            }
+            profileSettingsTabCon.DataContext = profileSettingsVM;
             mappingListBox.DataContext = mappingListVM;
             specialActionsTab.DataContext = specialActionsVM;
             lightbarRect.DataContext = profileSettingsVM;
@@ -1977,6 +2005,11 @@ namespace DS4WinWPF.DS4Forms
 
         private void CancelBtn_Click(object sender, RoutedEventArgs e)
         {
+            TryClose();
+        }
+
+        private void DiscardAndClose()
+        {
             if (profileSettingsVM.FuncDevNum < ControlService.CURRENT_DS4_CONTROLLER_LIMIT)
             {
                 App.rootHub.setRumble(0, 0, profileSettingsVM.FuncDevNum);
@@ -1984,21 +2017,30 @@ namespace DS4WinWPF.DS4Forms
 
             Global.outDevTypeTemp[deviceNum] = OutContType.ViiperX360;
             profileTriggerLabControl.RestorePhysicalProfileEffects();
-            // Run profile loading in Task. Need to still wait for Task to finish
-            Task.Run(() =>
+            // Run profile loading in Task. Need to still wait for Task to finish:
+            // closing before it did let Exit, or an Auto Profiles rule, run while
+            // the discarded edits were still being replaced.
+            try
             {
-                DS4Device device = deviceNum >= 0 && deviceNum < ControlService.CURRENT_DS4_CONTROLLER_LIMIT
-                    ? App.rootHub.DS4Controllers[deviceNum]
-                    : null;
-                if (device != null)
+                Task.Run(() =>
                 {
-                    device.RunWithReportingPaused(() => { Global.LoadProfile(deviceNum, false, App.rootHub); });
-                }
-                else
-                {
-                    Global.LoadProfile(deviceNum, false, App.rootHub);
-                }
-            });
+                    DS4Device device = deviceNum >= 0 && deviceNum < ControlService.CURRENT_DS4_CONTROLLER_LIMIT
+                        ? App.rootHub.DS4Controllers[deviceNum]
+                        : null;
+                    if (device != null)
+                    {
+                        device.RunWithReportingPaused(() => { Global.LoadProfile(deviceNum, false, App.rootHub); });
+                    }
+                    else
+                    {
+                        Global.LoadProfile(deviceNum, false, App.rootHub);
+                    }
+                }).Wait();
+            }
+            catch (AggregateException ex)
+            {
+                AppLogger.LogToGui($"Could not reload the saved profile: {ex.GetBaseException().Message}", true);
+            }
 
             Closed?.Invoke(this, EventArgs.Empty);
         }
@@ -2148,6 +2190,11 @@ namespace DS4WinWPF.DS4Forms
 
         private void SaveBtn_Click(object sender, RoutedEventArgs e)
         {
+            SaveAndClose();
+        }
+
+        private bool SaveAndClose()
+        {
             if (profileSettingsVM.UseDs3PitchRollSim)
             {
                 // change controller type to DS4 if the DS3 pitch and roll sim is on
@@ -2166,6 +2213,8 @@ namespace DS4WinWPF.DS4Forms
                 profileTriggerLabControl.RestorePhysicalProfileEffects();
                 Closed?.Invoke(this, EventArgs.Empty);
             }
+
+            return saved;
         }
 
         // The DS3 pitch/roll simulation is read when the service starts. This
@@ -2223,6 +2272,18 @@ namespace DS4WinWPF.DS4Forms
                 }
 
                 SetLateProperties(false);
+                // Written first. A failed save used to count as saved: the editor
+                // closed, and the reload below brought the old settings back.
+                bool written = Global.SaveProfile(deviceNum, temp);
+                Global.CacheExtraProfileInfo(deviceNum);
+                if (!written)
+                {
+                    MessageBox.Show($"Thrum could not save \"{temp}\". Your changes are still here in the editor.\n\n" +
+                        "Check that the disk is not full and that another program is not using the profile, then save again.",
+                        "Profile not saved", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return false;
+                }
+
                 DS4Windows.Global.ProfilePath[deviceNum] =
                     DS4Windows.Global.OlderProfilePath[deviceNum] = temp;
 
@@ -2234,20 +2295,16 @@ namespace DS4WinWPF.DS4Forms
                         currentProfile.DeleteFile();
                         currentProfile.Name = temp;
                     }
-                }
 
-                if (currentProfile != null)
-                {
-                    currentProfile.SaveProfile(deviceNum);
                     currentProfile.FireSaved();
-                    result = true;
                 }
                 else
                 {
-                    Global.SaveProfile(deviceNum, temp);
                     CreatedProfile?.Invoke(this, temp);
-                    result = true;
                 }
+
+                changeTracker.MarkSaved(CaptureProfileState());
+                result = true;
             }
             else
             {
@@ -2266,6 +2323,11 @@ namespace DS4WinWPF.DS4Forms
                 c.ConvertFromString($"{Global.ASSEMBLY_RESOURCE_PREFIX}component/Resources/checked.png") as ImageSource;
         }
 
+        /// <summary>
+        /// Closes without asking and without reloading the profile. Only for the
+        /// "-command shutdown" path, where the app is going away and nobody may be
+        /// there to answer.
+        /// </summary>
         public void Close()
         {
             if (profileSettingsVM.FuncDevNum < ControlService.CURRENT_DS4_CONTROLLER_LIMIT)
@@ -2607,8 +2669,14 @@ namespace DS4WinWPF.DS4Forms
                 // Only a choice the user makes prompts. Every profile's output
                 // is a VIIPER type, so opening the editor used to run the
                 // backend probe on the UI thread (and could show the
-                // experimental-driver notice) each time it opened.
-                if (!applyingEditorBindings &&
+                // experimental-driver notice) each time it opened. Binding also
+                // moves the combo, from its fallback index to the profile's
+                // output, and does so after the editor is shown. Only a choice
+                // changes the output itself.
+                int outputIndex = profileSettingsVM.TempControllerIndex;
+                bool chosen = outputIndex != shownOutputControllerIndex;
+                shownOutputControllerIndex = outputIndex;
+                if (chosen &&
                     ViiperSetupManager.IsViiperOutputType(profileSettingsVM.TempConType))
                 {
                     // Transport first (is the backend installed at all), then
@@ -2637,9 +2705,9 @@ namespace DS4WinWPF.DS4Forms
                 OutContType.ViiperSwitch2Pro =>
                     "Switch 2 layout: Cross -> B, Circle -> A, Square -> Y, Triangle -> X, Share -> Minus, Options -> Plus, PS -> Home, Capture -> Capture.",
                 OutContType.ViiperDualSense =>
-                    "DualSense output exposes native DualSense identity with mute, touch, gyro, rumble, lightbar, and player LEDs. Adaptive triggers require the raw-output follow-up.",
+                    "DualSense output exposes native DualSense identity with mute, touch, gyro, rumble, adaptive triggers, lightbar, and player LEDs.",
                 OutContType.ViiperDualSenseEdge =>
-                    "DualSense Edge output exposes native Edge identity with mute, touch, gyro, Fn buttons, back paddles, rumble, lightbar, and player LEDs. Adaptive triggers require the raw-output follow-up.",
+                    "DualSense Edge output exposes native Edge identity with mute, touch, gyro, Fn buttons, back paddles, rumble, adaptive triggers, lightbar, and player LEDs.",
                 OutContType.ViiperDS4 =>
                     "DualShock 4 output provides DS4 buttons, touch, gyro, rumble, lightbar, and flash feedback.",
                 OutContType.ViiperX360 =>
@@ -2688,7 +2756,6 @@ namespace DS4WinWPF.DS4Forms
             if (specialActionsVM.SpecialActionIndex >= 0)
             {
                 SpecialActionItem item = specialActionsVM.CurrentSpecialActionItem;
-                int currentIndex = item.Index;
                 //int viewIndex = specialActionsVM.SpecialActionIndex;
                 //int currentIndex = specialActionsVM.ActionCol[viewIndex].Index;
                 //SpecialActionItem item = specialActionsVM.ActionCol[currentIndex];
@@ -2705,14 +2772,9 @@ namespace DS4WinWPF.DS4Forms
                 actEditor.Saved += (sender2, actionName) =>
                 {
                     DS4Windows.SpecialAction action = DS4Windows.Global.GetAction(actionName);
-                    SpecialActionItem newitem = specialActionsVM.CreateActionItem(action);
-                    newitem.Active = item.Active;
-                    newitem.Index = currentIndex;
-                    specialActionsVM.ActionCol.RemoveAt(currentIndex);
-                    specialActionsVM.ActionCol.Insert(currentIndex, newitem);
+                    KeepSavedState(() => specialActionsVM.ReplaceAction(item, action));
                     specialActionDockPanel.Children.Remove(actEditor);
                     baseSpeActPanel.Visibility = Visibility.Visible;
-                    Global.CacheExtraProfileInfo(profileSettingsVM.Device);
                 };
             }
         }
@@ -2724,8 +2786,38 @@ namespace DS4WinWPF.DS4Forms
                 SpecialActionItem item = specialActionsVM.CurrentSpecialActionItem;
                 //int currentIndex = specialActionsVM.ActionCol[specialActionsVM.SpecialActionIndex].Index;
                 //SpecialActionItem item = specialActionsVM.ActionCol[currentIndex];
-                specialActionsVM.RemoveAction(item);
-                Global.CacheExtraProfileInfo(profileSettingsVM.Device);
+                List<string> otherProfiles = SpecialActionReferences.ProfilesUsing(
+                    System.IO.Path.Combine(Global.appdatapath, "Profiles"), item.ActionName);
+                otherProfiles.RemoveAll(name => string.Equals(name, currentProfile?.Name,
+                    StringComparison.OrdinalIgnoreCase));
+                if (MessageBox.Show(Window.GetWindow(this) ?? Application.Current.MainWindow,
+                    SpecialActionsListViewModel.RemoveQuestion(item.ActionName, otherProfiles),
+                    "Remove special action", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                    MessageBoxResult.No) != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+
+                bool removed = false;
+                KeepSavedState(() => removed = specialActionsVM.RemoveAction(item));
+                if (!removed)
+                {
+                    MessageBox.Show(Window.GetWindow(this) ?? Application.Current.MainWindow,
+                        $"\"{item.ActionName}\" could not be removed. {SpecialActionsListViewModel.SaveFailedAdvice}",
+                        "Remove special action", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
+        }
+
+        // Special actions are saved for all profiles at once, so changing one is
+        // not an unsaved change to this profile.
+        private void KeepSavedState(Action changeActions)
+        {
+            bool hadChanges = HasUnsavedChanges;
+            changeActions();
+            if (!hadChanges)
+            {
+                changeTracker.MarkSaved(CaptureProfileState());
             }
         }
 
@@ -2774,48 +2866,9 @@ namespace DS4WinWPF.DS4Forms
 
             if (activeWin && profileSettingsVM.UseControllerReadout)
             {
-                int index = -1;
-                switch(Program.rootHub.GetActiveInputControl(tempDeviceNum))
-                {
-                    case DS4Controls.None: break;
-                    case DS4Controls.Cross: index = 0; break;
-                    case DS4Controls.Circle: index = 1; break;
-                    case DS4Controls.Square: index = 2; break;
-                    case DS4Controls.Triangle: index = 3; break;
-                    case DS4Controls.Options: index = 4; break;
-                    case DS4Controls.Share: index = 5; break;
-                    case DS4Controls.DpadUp: index = 6; break;
-                    case DS4Controls.DpadDown: index = 7; break;
-                    case DS4Controls.DpadLeft: index = 8; break;
-                    case DS4Controls.DpadRight: index = 9; break;
-                    case DS4Controls.PS: index = 10; break;
-                    case DS4Controls.Mute: index = 11; break;
-                    case DS4Controls.L1: index = 12; break;
-                    case DS4Controls.R1: index = 13; break;
-                    case DS4Controls.L2: index = 14; break;
-                    case DS4Controls.R2: index = 15; break;
-                    case DS4Controls.L3: index = 16; break;
-                    case DS4Controls.R3: index = 17; break;
-                    case DS4Controls.TouchLeft: index = 18; break;
-                    case DS4Controls.TouchRight: index = 19; break;
-                    case DS4Controls.TouchMulti: index = 20; break;
-                    case DS4Controls.TouchUpper: index = 21; break;
-                    case DS4Controls.LYNeg: index = 22; break;
-                    case DS4Controls.LYPos: index = 23; break;
-                    case DS4Controls.LXNeg: index = 24; break;
-                    case DS4Controls.LXPos: index = 25; break;
-                    case DS4Controls.RYNeg: index = 26; break;
-                    case DS4Controls.RYPos: index = 27; break;
-                    case DS4Controls.RXNeg: index = 28; break;
-                    case DS4Controls.RXPos: index = 29; break;
-                    case DS4Controls.FnL: index = 30; break;
-                    case DS4Controls.FnR: index = 31; break;
-                    case DS4Controls.BLP: index = 32; break;
-                    case DS4Controls.BRP: index = 33; break;
-                    default: break;
-                }
-
-                if (index >= 0)
+                // No entry for None.
+                if (mappingListVM.ControlIndexMap.TryGetValue(
+                    Program.rootHub.GetActiveInputControl(tempDeviceNum), out int index))
                 {
                     Dispatcher.BeginInvoke((Action)(() =>
                     {

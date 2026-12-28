@@ -50,8 +50,15 @@ namespace DS4WinWPF
 
         //private Dictionary<string, AutoProfileEntity> autoProfileDict;
 
+        /// <summary>
+        /// The list the app uses, so that renaming a profile can update its
+        /// rules. Null until the Auto Profiles page exists.
+        /// </summary>
+        internal static AutoProfileHolder Current { get; private set; }
+
         public AutoProfileHolder()
         {
+            Current = this;
             autoProfileColl = new ObservableCollection<AutoProfileEntity>();
             //autoProfileDict = new Dictionary<string, AutoProfileEntity>();
             Load();

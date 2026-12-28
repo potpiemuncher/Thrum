@@ -44,7 +44,9 @@ defaults stage.
    requires DsHidMini. These choices remain available under **Settings > Device
    options**.
 5. **Backend and driver status** checks VIIPER and usbip-win2. **Install / Repair
-   VIIPER** runs the guided setup; **Recheck status** reads the state again.
+   VIIPER** runs the guided setup; the page shows that it is running, then the
+   result, and offers it again if it failed. **Recheck status** reads the state
+   again.
    Below it is the experimental-driver notice with an unticked box. Tick it to
    allow virtual controllers; it is the same setting as **Use virtual
    controllers (experimental kernel driver)** in Settings, and is saved at once.
@@ -130,8 +132,8 @@ emulated device, and supported controller-audio options. **Quick actions** opens
 the full profile editor, controller details, temporary lightbar controls, or a
 wireless disconnect action. **Test inputs** opens the live input tester.
 
-The input tester replaces the old workflow that treated controller readings as a
-profile-editor tab. It compares raw and mapped axes, plots sticks and trigger
+The input tester shows more than the editor's **Controller Readings** page. It
+compares raw and mapped axes, plots sticks and trigger
 travel against the active profile, shows buttons, gyro, accelerometer, and
 touchpad state, and provides bounded rumble/lightbar tests plus stick calibration.
 
@@ -211,6 +213,11 @@ Profiles hold mappings and device behavior. The page can create, edit, duplicate
 rename, delete, import, and export profiles. Search filters the profile cards;
 double-clicking a card opens it for editing.
 
+A profile whose file another program is using cannot be deleted or renamed, and
+Thrum says so. A damaged or locked profile does not open or load; the controller
+keeps the profile it has. The Default profile cannot be renamed: duplicate it
+instead.
+
 When creating a profile, start with the preset closest to the output a game
 expects. Xbox 360 is the broad XInput-compatible choice. PlayStation and Switch
 outputs are useful when a game or tool expects those device families, but all
@@ -222,10 +229,12 @@ virtual outputs still pass through the VIIPER gate.
 
 The editor has these main sections:
 
-- **Controls** maps controller inputs to controller, keyboard, mouse, macro, or
+- **Button Mapping** maps controller inputs to controller, keyboard, mouse, macro, or
   unbound outputs. Select a control on the controller map or double-click its row.
 - **Special Actions** creates multi-input actions and manages protected Trigger
-  Lab effects.
+  Lab effects. An action with a missing setting cannot be saved. Renaming one
+  updates every profile that uses it; removing one asks first and names those
+  profiles.
 - **Axis Config** tunes stick and trigger dead zones, curves, output limits, and
   motion axes.
 - **Lightbar**, **Touchpad**, and **Gyro** contain their device-specific behavior.
@@ -234,8 +243,12 @@ The editor has these main sections:
 - **Advanced** selects the emulated controller and contains rumble, controller
   audio, latency, compatibility, and output options.
 
-Use **Search settings** to jump to a label in the editor. **Apply** tests changes
-without closing; **Save profile** persists them.
+Use **Search settings** to jump to a label in the editor. **Apply** saves the
+profile and keeps the editor open; **Save profile** saves and closes it. Closing
+the editor or Thrum with unsaved changes asks whether to save or discard them.
+
+While a controller's profile is open in the editor, nothing else can switch that
+controller to another profile.
 
 ![Control remapping dialog](docs/images/tour/remapping-dialog.png)
 
@@ -244,7 +257,7 @@ without closing; **Save profile** persists them.
 ![Auto Profiles page](docs/images/tour/auto-profiles.png)
 
 Auto Profiles switches controller profiles when a matching application or window
-is active.
+is active. They pause for a controller while its profile is open in the editor.
 
 1. Use **Add programs** to import Steam games, Start-menu entries, a directory,
    another executable, or a window-title rule.

@@ -4990,3 +4990,43 @@ off", which is only written after the turn-off dialog is confirmed, and the five
 sessions since restarted straight into the virtual DualSense.
 
 Suite: **1132 passed / 0 failed** (CI filter).
+
+## 2026-12-28 — Beta 3 review: fixes merged on one branch
+
+A full review of the released 0.9.0-beta.3 (`ab439f4`), then fixes for what it
+found, in four areas (engine and profiles, audio, interface, backend and
+release), each on its own branch and merged into `fix/beta3-review`. The list is
+in `CHANGES-REVIEW.md`, the finding rows and the test plan in
+`RELEASE-READINESS.md`.
+
+**Defect origins worth remembering.**
+
+- *A setting that depends on the page having been opened.* Tray, swipe and
+  command-line profile switches only set an index and relied on a ComboBox that
+  WPF builds when its page is first shown.
+- *One live slot, two writers.* The profile editor edits the controller's live
+  slot, and Auto Profiles loaded into the same slot. `ProfileEditSession` now
+  marks the slot that is being edited.
+- *A failed read taken for an empty answer.* Found in the settings files, the
+  HidHide lists, `usbip port`, the backend census and the setup script. All of
+  them now say that they do not know, and change nothing.
+- *Numbers that start again.* A restarted backend counts its buses from 1, so an
+  old device's numbers named another controller's new device. A device now
+  carries the process id and start time of its backend.
+- *A test run on a real PC.* A window check outside the repository started the
+  installed `viiper.exe`, because opening the profile editor could start the
+  backend. The product no longer does that, and `BlockedProcessLaunches` fails a
+  test run that tries.
+
+**Negative controls.** In one area 27 bugs were put back one at a time, and each
+made at least one test fail. For the button's own lightbar colour the old
+expression was put back, and the new test failed. The rule for every area was to
+see an important test fail with the bug present; not every new test was checked
+again after the merge.
+
+**Not proven.** Anything with a controller, the elevated setup steps, the
+installer upgrade (Inno Setup is not on the development PC) and the new release
+workflow. The two-second connect time comes from reading the code; it was not
+measured with the changed backend.
+
+Suite: **1558 passed / 0 failed** (x64 Release, no filter), from 1208.

@@ -6081,7 +6081,7 @@ namespace DS4Windows
         internal delegate bool UsbipRunner(string[] arguments,
             out string output, out string error, out int exitCode);
 
-        private static bool TryRunUsbip(string[] arguments, out string output, out string error,
+        internal static bool TryRunUsbip(string[] arguments, out string output, out string error,
             out int exitCode)
         {
             output = string.Empty;
@@ -6096,24 +6096,22 @@ namespace DS4Windows
 
             try
             {
-                using Process process = new Process
+                var startInfo = new ProcessStartInfo
                 {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = usbipPath,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        CreateNoWindow = true,
-                    },
+                    FileName = usbipPath,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
                 };
 
                 foreach (string argument in arguments)
                 {
-                    process.StartInfo.ArgumentList.Add(argument);
+                    startInfo.ArgumentList.Add(argument);
                 }
 
-                process.Start();
+                using Process process =
+                    ViiperSetupManager.LaunchProcess(startInfo);
                 if (!process.WaitForExit(4000))
                 {
                     try

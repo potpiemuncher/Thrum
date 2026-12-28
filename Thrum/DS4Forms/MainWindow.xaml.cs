@@ -1898,17 +1898,23 @@ Suspend support not enabled.", true);
                                         else if (controller != null)
                                         {
                                             DS4Device device = controller.Device;
-                                            bool loaded = Task.Run(() =>
+                                            bool loaded = false;
+                                            bool allowed = Task.Run(() =>
                                                 ProfileEditSession.RunUnlessEditing(tdevice, () =>
                                                 device.RunWithReportingPaused(() =>
                                                 {
-                                                    Global.LoadTempProfile(tdevice, strData[2], true, Program.rootHub);
+                                                    loaded = Global.LoadTempProfile(tdevice, strData[2], true, Program.rootHub);
                                                 }))).Result;
 
-                                            string prolog = loaded ?
-                                                string.Format(Properties.Resources.UsingProfile, (tdevice + 1).ToString(), strData[2], $"{device.Battery}") :
-                                                $"Controller {tdevice + 1} kept the profile that is open in the editor. Close the editor before switching profiles.";
-                                            Program.rootHub.LogDebug(prolog);
+                                            // A profile that could not be read is in
+                                            // the log already.
+                                            if (loaded || !allowed)
+                                            {
+                                                string prolog = loaded ?
+                                                    string.Format(Properties.Resources.UsingProfile, (tdevice + 1).ToString(), strData[2], $"{device.Battery}") :
+                                                    $"Controller {tdevice + 1} kept the profile that is open in the editor. Close the editor before switching profiles.";
+                                                Program.rootHub.LogDebug(prolog);
+                                            }
                                         }
                                     }
                                 }
@@ -3549,21 +3555,26 @@ Suspend support not enabled.", true);
                     // mapped with reset bindings for the length of the load.
                     DS4Device editedPad = device < ControlService.CURRENT_DS4_CONTROLLER_LIMIT ?
                         App.rootHub.DS4Controllers[device] : null;
-                    await Task.Run(() =>
+                    bool loaded = Global.ProfileFileExists(entity.Name) && await Task.Run(() =>
                     {
                         ProfileEditSession.WaitForRunningLoad(device);
                         bool ran = false;
+                        bool result = false;
                         editedPad?.HaltReportingRunAction(() =>
                         {
                             ran = true;
-                            Global.LoadProfile(device, false, App.rootHub, false);
+                            result = Global.LoadProfile(device, false, App.rootHub, false);
                         });
 
-                        if (!ran)
-                        {
-                            Global.LoadProfile(device, false, App.rootHub, false);
-                        }
+                        return ran ? result : Global.LoadProfile(device, false, App.rootHub, false);
                     });
+                    if (!loaded)
+                    {
+                        // The editor would show other settings under this name,
+                        // and saving them is refused.
+                        throw new IOException($"The file of the profile \"{entity.Name}\" is missing, damaged, or in use by another program.");
+                    }
+
                     profileAlreadyLoaded = true;
                 }
                 else
@@ -3612,6 +3623,8 @@ Suspend support not enabled.", true);
 
                 editor = null;
                 ProfileEditSession.End();
+                MessageBox.Show(this, "Thrum could not open this profile.\n\n" + ex.Message,
+                    ProductInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {

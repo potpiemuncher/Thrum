@@ -95,6 +95,7 @@ public class ControllerProfileSwitchTests
             Global.useTempProfile[Slot] = false;
             Global.tempprofilename[Slot] = string.Empty;
             loads.Add(Global.ProfilePath[Slot]);
+            return true;
         };
         return controller;
     }
@@ -144,11 +145,11 @@ public class ControllerProfileSwitchTests
         var order = new List<string>();
         controller.ProfileSwitching += (_, _) =>
             order.Add("save " + Global.ActiveProfileName(Slot, out _));
-        Action load = controller.ProfileLoader;
+        Func<bool> load = controller.ProfileLoader;
         controller.ProfileLoader = () =>
         {
             order.Add("load " + Global.ProfilePath[Slot]);
-            load();
+            return load();
         };
         controller.ProfileSwitched += (_, _) =>
             order.Add("switched to " + controller.SelectedProfile);

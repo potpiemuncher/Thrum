@@ -549,10 +549,11 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         public event EventHandler ProfileSwitched;
 
         /// <summary>
-        /// Loads this controller's assigned profile. Tests replace it: they have
-        /// no controller to load a profile into.
+        /// Loads this controller's assigned profile, and returns false when it
+        /// could not be read and the controller goes on as it was. Tests replace
+        /// it: they have no controller to load a profile into.
         /// </summary>
-        internal Action ProfileLoader { get; set; }
+        internal Func<bool> ProfileLoader { get; set; }
 
         private ProfileEntity FindProfile(string profileName) =>
             profileListHolder.ProfileListCol.FirstOrDefault(x =>
@@ -586,8 +587,9 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         /// <param name="fromEditor">True when the editor open on this controller
         /// has just saved this profile as a new one.</param>
         /// <returns>True when the profile was loaded. False when it does not
-        /// exist, is already the one running, or the controller's profile is
-        /// open in the editor.</returns>
+        /// exist, cannot be read, is already the one running, or the
+        /// controller's profile is open in the editor. Nothing has changed
+        /// then.</returns>
         public bool SwitchProfile(string profileName, bool fromEditor = false)
         {
             ProfileEntity target = FindProfile(profileName);
@@ -599,6 +601,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             if (!fromEditor && ProfileEditSession.Holds(devIndex))
             {
                 DS4Windows.AppLogger.LogToGui($"Controller {devIndex + 1} kept the profile that is open in the editor. Close the editor before switching profiles.", true);
+                ShowRunningProfile();
                 return false;
             }
 
@@ -611,12 +614,26 @@ namespace DS4WinWPF.DS4Forms.ViewModels
 
             ProfileSwitching?.Invoke(this, EventArgs.Empty);
 
+            string previous = Global.ProfilePath[devIndex];
+            string prof = Global.ProfilePath[devIndex] = target.Name;
+            if (!ProfileLoader())
+            {
+                // The controller still runs what it had. LoadProfile puts that
+                // name back, except while an auto profile is active.
+                if (Global.ProfilePath[devIndex] == prof)
+                {
+                    Global.ProfilePath[devIndex] = previous;
+                }
+
+                ShowRunningProfile();
+                return false;
+            }
+
             if (this.selectedEntity != null)
             {
                 HookEvents(false);
             }
 
-            string prof = Global.ProfilePath[devIndex] = target.Name;
             if (LinkedProfile)
             {
                 Global.changeLinkedProfile(device.getMacAddress(), Global.ProfilePath[devIndex]);
@@ -628,8 +645,6 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             }
 
             //Global.Save();
-            ProfileLoader();
-
             string prolog = string.Format(Properties.Resources.UsingProfile, (devIndex + 1).ToString(), prof, $"{device.Battery}");
             DS4Windows.AppLogger.LogToGui(prolog, false);
 
@@ -645,8 +660,25 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             return true;
         }
 
-        private void LoadAssignedProfile()
+        // The profile boxes on Overview and Controllers have already moved to
+        // the refused choice.
+        private void ShowRunningProfile() =>
+            SelectedIndex = selectedEntity == null
+                ? -1
+                : profileListHolder.ProfileListCol.IndexOf(selectedEntity);
+
+        private bool LoadAssignedProfile()
         {
+            // Loading a missing file leaves the controller without settings and
+            // unplugs its virtual controller.
+            string name = Global.ProfilePath[devIndex];
+            if (!Global.ProfileFileExists(name))
+            {
+                DS4Windows.AppLogger.LogToGui($"Controller {devIndex + 1} kept its profile. The file of the profile \"{name}\" is missing.", true);
+                return false;
+            }
+
+            bool loaded = false;
             // Run profile loading in Task. Need to still wait for Task to finish
             Task.Run(() =>
             {
@@ -654,11 +686,12 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                 {
                     device.RunWithReportingPaused(() =>
                     {
-                        Global.LoadProfile(devIndex, true, App.rootHub);
+                        loaded = Global.LoadProfile(devIndex, true, App.rootHub);
                     });
                 }
 
             }).Wait();
+            return loaded;
         }
 
         public bool SynchronizeRuntimeProfile()
@@ -746,16 +779,16 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         {
             // The list still holds the deleted profile at this point, so the
             // first entry could be the one that just went away.
-            ProfileEntity entity = profileListHolder.ProfileListCol
-                .FirstOrDefault(x => !ReferenceEquals(x, sender));
-            if (entity != null)
+            foreach (ProfileEntity entity in profileListHolder.ProfileListCol
+                .Where(x => !ReferenceEquals(x, sender)).ToList())
             {
-                SwitchProfile(entity.Name);
+                if (SwitchProfile(entity.Name))
+                {
+                    return;
+                }
             }
-            else
-            {
-                Detach();
-            }
+
+            Detach();
         }
 
         private void SelectedEntity_ProfileSaved(object sender, EventArgs e)

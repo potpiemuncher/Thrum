@@ -101,7 +101,11 @@ public class ProfileEditSessionTests
         var controller = new CompositeDeviceModel(new DualSenseDevice(
             (HidDevice)RuntimeHelpers.GetUninitializedObject(typeof(HidDevice)),
             "Edit session test"), Slot, "Edited", profiles);
-        controller.ProfileLoader = () => loads.Add(Global.ProfilePath[Slot]);
+        controller.ProfileLoader = () =>
+        {
+            loads.Add(Global.ProfilePath[Slot]);
+            return true;
+        };
 
         ProfileEditSession.Begin(Slot);
         Assert.IsFalse(controller.SwitchProfile("Other"));

@@ -146,27 +146,14 @@ namespace DS4WinWPF
                                 if (autoProfileDebugLogLevel > 0)
                                     DS4Windows.AppLogger.LogToGui($"DEBUG: Auto-Profile. LoadProfile Controller {j + 1}={tempname}  DeviceRule={controllerProfileEntity.DeviceOption}", false, true);
 
-                                if (Global.autoProfileSwitchNotifyChoice !=
+                                int tempInd = j;
+                                // Said only once it is true. A profile that cannot
+                                // be read is tried again every second.
+                                if (LoadPaused(j, () => Global.LoadTempProfile(tempInd, tempname, true, Program.rootHub)) &&
+                                    Global.autoProfileSwitchNotifyChoice !=
                                     AutoProfileDisplayProfileSwitchChoices.None)
                                 {
                                     DisplayProfileChange(j, tempname);
-                                }
-
-                                DS4Device device = Program.rootHub.DS4Controllers[j];
-                                if (device != null)
-                                {
-                                    // Wait for controller to be in a wait period
-                                    int tempInd = j;
-                                    ProfileEditSession.RunUnlessEditing(j, () => device.RunWithReportingPaused(() =>
-                                    {
-                                        Global.LoadTempProfile(tempInd, tempname, true, Program.rootHub); // j is controller index, i is filename
-                                                                                                            // if (LaunchProgram[j] != string.Empty) Process.Start(LaunchProgram[j]);
-                                    }));
-                                }
-                                else
-                                {
-                                    Global.LoadTempProfile(j, tempname, true, Program.rootHub); // j is controller index, i is filename
-                                                                                                    // if (LaunchProgram[j] != string.Empty) Process.Start(LaunchProgram[j]);
                                 }
                             }
                             else
@@ -206,6 +193,7 @@ namespace DS4WinWPF
                         }
                     }
 
+                    AutoProfileEntity endedRule = tempAutoProfile;
                     tempAutoProfile = null;
                     for (int j = 0; j < ControlService.CURRENT_DS4_CONTROLLER_LIMIT; j++)
                     {
@@ -216,25 +204,19 @@ namespace DS4WinWPF
                                 if (autoProfileDebugLogLevel > 0)
                                     DS4Windows.AppLogger.LogToGui($"DEBUG: Auto-Profile. Unknown process. Reverting to default profile. Controller {j + 1}={Global.ProfilePath[j]} (default)", false, true);
 
-                                if (Global.autoProfileSwitchNotifyChoice !=
+                                int tempInd = j;
+                                bool reverted = LoadPaused(j, () =>
+                                    Global.LoadProfile(tempInd, false, Program.rootHub));
+                                if (reverted && Global.autoProfileSwitchNotifyChoice !=
                                     AutoProfileDisplayProfileSwitchChoices.None)
                                 {
                                     DisplayProfileChange(j, "default");
                                 }
-
-                                DS4Device device = Program.rootHub.DS4Controllers[j];
-                                if (device != null)
+                                else if (!reverted && Global.useTempProfile[j])
                                 {
-                                    // Wait for controller to be in a wait period
-                                    int tempInd = j;
-                                    ProfileEditSession.RunUnlessEditing(j, () => device.RunWithReportingPaused(() =>
-                                    {
-                                        Global.LoadProfile(tempInd, false, Program.rootHub);
-                                    }));
-                                }
-                                else
-                                {
-                                    Global.LoadProfile(j, false, Program.rootHub);
+                                    // The controller's own profile could not be read
+                                    // just now. Try again at the next check.
+                                    tempAutoProfile = endedRule;
                                 }
                             }
                             else
@@ -246,6 +228,23 @@ namespace DS4WinWPF
                     }
                 }
             }
+        }
+
+        /// <returns>False when nothing was loaded: the profile could not be read,
+        /// or this controller's profile is open in the editor.</returns>
+        private static bool LoadPaused(int slot, Func<bool> load)
+        {
+            DS4Device device = Program.rootHub.DS4Controllers[slot];
+            if (device == null)
+            {
+                return load();
+            }
+
+            bool loaded = false;
+            // Wait for controller to be in a wait period
+            ProfileEditSession.RunUnlessEditing(slot, () =>
+                device.RunWithReportingPaused(() => loaded = load()));
+            return loaded;
         }
 
         /// <summary>

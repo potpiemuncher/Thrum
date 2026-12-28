@@ -362,9 +362,10 @@ package is unvalidated, the card lists what could not be confirmed. Thrum
 intentionally fails closed rather than accepting an unknown or merely signed package.
 
 If the recognized driver is experimental, read and accept **Use virtual
-controllers (experimental kernel driver)**. The virtual-audio checkbox is not a
-general-purpose fix and should remain off unless you specifically need those
-endpoints and accept their separate risk.
+controllers (experimental kernel driver)**. The virtual-audio checkbox does not
+affect whether a virtual controller can be created. It is on by default, and you
+can turn it off if you do not need game haptics or the pad's speaker and
+microphone in Native PS5 mode.
 
 ### Audio Haptics has input but no controller output
 

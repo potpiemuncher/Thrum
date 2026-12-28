@@ -1,6 +1,6 @@
 # Contributing to Thrum
 
-Thrum is pre-release (0.9.0-beta.1). The codebase is an imported DS4Windows tree
+Thrum is pre-release (0.9.0-beta.3). The codebase is an imported DS4Windows tree
 and, while the shipped product is rebranded (assembly, executable, data folder,
 window titles), plenty of **internal** names still say `DS4Windows`: the solution
 and project files, the namespaces, and the `DS4WinWPF` root namespace. That is

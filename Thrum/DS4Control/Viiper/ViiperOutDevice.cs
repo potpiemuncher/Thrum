@@ -661,7 +661,13 @@ namespace DS4Windows
                     $"{status.DisplayText}. Use Settings > VIIPER Virtual Controller Support to install or repair VIIPER and usbip-win2.");
             }
 
-            StartOnStream(CreateDeviceStreamWithServerFallback());
+            // From here, so that starting the backend does not count.
+            Stopwatch createTime = Stopwatch.StartNew();
+            ViiperDeviceStream stream = CreateDeviceStreamWithServerFallback();
+            VirtualOutputConnectTiming.Shared.Report(outputType.ToDisplayName() +
+                (audioOnlySidecar ? " audio interface" : " controller"),
+                createTime.Elapsed);
+            StartOnStream(stream);
         }
 
         /// <summary>

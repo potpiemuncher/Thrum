@@ -3761,11 +3761,9 @@ namespace DS4Windows
                 }
                 else if (device is InputDevices.DualSenseDevice)
                 {
-                    microphone = dualSenseMicrophonePassthrough.IsRunningFor(
-                            Global.DualSenseMicrophoneCaptureEndpointId[index],
-                            Global.DualSenseMicrophoneOutputEndpointId[index])
-                        ? ControllerRuntimeLaneState.Ready
-                        : ControllerRuntimeLaneState.Unavailable;
+                    microphone = dualSenseMicrophonePassthrough.GetStatus(
+                        Global.DualSenseMicrophoneCaptureEndpointId[index],
+                        Global.DualSenseMicrophoneOutputEndpointId[index]);
                 }
                 else
                 {

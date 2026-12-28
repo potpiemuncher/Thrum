@@ -57,7 +57,7 @@ namespace DS4WindowsTests
         public void HidHideRecordRemembersOnlyThrumsEntries()
         {
             HidHideOwnershipRecord fresh = HidHideOwnershipRecord.Load(dir);
-            Assert.IsFalse(fresh.Existed, "No record yet: older builds' entries are adopted once");
+            Assert.IsFalse(fresh.Existed, "No record yet");
 
             fresh.AddHiddenDevice(@"HID\VID_054C&PID_0CE6\1");
             fresh.AddAllowedApplication(@"\Device\HarddiskVolume3\Games\game.exe");

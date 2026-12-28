@@ -58,18 +58,32 @@ namespace DS4WinWPF.DS4Control
                     NativeMethods.FILE_ATTRIBUTE_NORMAL, 0);
         }
 
-        public bool GetActiveState()
+        /// <summary>Uses a handle that is already open. Tests pass one that is
+        /// not HidHide's.</summary>
+        protected HidHideAPIDevice(SafeHandle handle)
         {
-            bool result = false;
+            hidHideHandle = handle;
+        }
+
+        /// <summary>
+        /// Reads whether HidHide hides devices, telling a failed read from "off".
+        /// A failed read counted as "off", and Thrum then switched hiding off at
+        /// Stop for someone who had it on. Callers that put the state back must
+        /// not touch it when this returns false.
+        /// </summary>
+        internal virtual bool TryGetActiveState(out bool active)
+        {
+            byte state = 0;
+            bool result;
 
             unsafe
             {
                 int bytesReturned = 0;
-                NativeMethods.DeviceIoControl(hidHideHandle.DangerousGetHandle(),
+                result = NativeMethods.DeviceIoControl(hidHideHandle.DangerousGetHandle(),
                     HidHideAPIDevice.IOCTL_GET_ACTIVE,
                     IntPtr.Zero,
                     0,
-                    new IntPtr(&result),
+                    new IntPtr(&state),
                     1,
                     ref bytesReturned,
                     IntPtr.Zero);
@@ -77,10 +91,11 @@ namespace DS4WinWPF.DS4Control
                 //int error = Marshal.GetLastWin32Error();
             }
 
+            active = result && state != 0;
             return result;
         }
 
-        public bool SetActiveState(bool state)
+        public virtual bool SetActiveState(bool state)
         {
             bool result = false;
 
@@ -117,7 +132,7 @@ namespace DS4WinWPF.DS4Control
         /// un-hiding every device the user had hidden. Callers that write the
         /// list back must skip the write when this returns false.
         /// </summary>
-        internal bool TryGetBlacklist(out List<string> instances)
+        internal virtual bool TryGetBlacklist(out List<string> instances)
         {
             instances = new List<string>();
             for (int attempt = 0; attempt < 2; attempt++)
@@ -175,7 +190,7 @@ namespace DS4WinWPF.DS4Control
             return false;
         }
 
-        public bool SetBlacklist(List<string> instances)
+        public virtual bool SetBlacklist(List<string> instances)
         {
             bool result = false;
             int bytesReturned = 0;
@@ -205,7 +220,7 @@ namespace DS4WinWPF.DS4Control
         /// Requires a HidHide build with session blacklist support. Released
         /// HidHide 1.5 builds do not expose this API, so callers need a fallback.
         /// </summary>
-        public bool AddSessionBlacklist(List<string> instances)
+        public virtual bool AddSessionBlacklist(List<string> instances)
         {
             if (instances == null || instances.Count == 0) return true;
 
@@ -229,7 +244,7 @@ namespace DS4WinWPF.DS4Control
         /// Removes all session blacklist entries registered by this process.
         /// Called automatically by HidHide on process exit; only needed for explicit early release.
         /// </summary>
-        public bool ClearSessionBlacklist()
+        public virtual bool ClearSessionBlacklist()
         {
             int bytesReturned = 0;
             return NativeMethods.DeviceIoControl(hidHideHandle.DangerousGetHandle(),
@@ -238,56 +253,14 @@ namespace DS4WinWPF.DS4Control
                 ref bytesReturned, IntPtr.Zero);
         }
 
-        public List<string> GetWhitelist()
-        {
-            List<string> instances = new List<string>();
-
-            int bytesReturned = 0;
-            bool result = NativeMethods.DeviceIoControl(hidHideHandle.DangerousGetHandle(),
-                IOCTL_GET_WHITELIST,
-                IntPtr.Zero,
-                0,
-                IntPtr.Zero,
-                0,
-                ref bytesReturned,
-                IntPtr.Zero);
-
-            if (bytesReturned > 0)
-            {
-                byte[] dataBuffer = new byte[bytesReturned];
-                int requiredBytes = bytesReturned;
-                bytesReturned = 0;
-
-                IntPtr buffer = Marshal.AllocHGlobal(requiredBytes);
-
-                result = NativeMethods.DeviceIoControl(hidHideHandle.DangerousGetHandle(),
-                    IOCTL_GET_WHITELIST,
-                    IntPtr.Zero,
-                    0,
-                    buffer,
-                    requiredBytes,
-                    ref bytesReturned,
-                    IntPtr.Zero);
-
-                //int error = Marshal.GetLastWin32Error();
-                Marshal.Copy(buffer, dataBuffer, 0, requiredBytes);
-                string tempstring = Encoding.Unicode.GetString(dataBuffer).TrimEnd(char.MinValue);
-                instances = tempstring.Split(char.MinValue).ToList();
-
-                Marshal.FreeHGlobal(buffer);
-            }
-
-            return instances;
-        }
-
         /// <summary>
         /// Reads the whitelist while preserving the difference between an
-        /// empty list and a failed IOCTL. The legacy <see cref="GetWhitelist"/>
-        /// API returns an empty list for both, which is not sufficient for a
-        /// diagnostics surface where "could not look" must not be reported as
-        /// "looked and found nothing".
+        /// empty list and a failed IOCTL. Diagnostics must not report "could not
+        /// look" as "looked and found nothing", and callers that write the list
+        /// back must skip the write when this returns false: writing an empty
+        /// list back removed every program the user had allowed.
         /// </summary>
-        internal bool TryGetWhitelist(out List<string> instances,
+        internal virtual bool TryGetWhitelist(out List<string> instances,
             out string failure)
         {
             instances = new List<string>();
@@ -347,7 +320,7 @@ namespace DS4WinWPF.DS4Control
             }
         }
 
-        public bool SetWhitelist(List<string> instances)
+        public virtual bool SetWhitelist(List<string> instances)
         {
             bool result = false;
             int bytesReturned = 0;
@@ -370,7 +343,7 @@ namespace DS4WinWPF.DS4Control
             return result;
         }
 
-        public bool GetWhiteListInverseState()
+        public virtual bool GetWhiteListInverseState()
         {
             bool result = false;
 

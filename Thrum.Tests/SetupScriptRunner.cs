@@ -15,6 +15,10 @@ namespace Thrum.Tests
     /// </summary>
     internal static class SetupScriptRunner
     {
+        internal static string ScriptPath => Path.GetFullPath(Path.Combine(
+            Path.GetDirectoryName(ThisFile()), "..", "extras",
+            "install-viiper-backend.ps1"));
+
         /// <param name="functions">Names of the functions to take over.</param>
         /// <param name="body">Stand-ins and the calls, as PowerShell.</param>
         internal static string Run(string[] functions, string body)
@@ -24,9 +28,7 @@ namespace Thrum.Tests
             Directory.CreateDirectory(folder);
             try
             {
-                string source = Path.GetFullPath(Path.Combine(
-                    Path.GetDirectoryName(ThisFile()), "..", "extras",
-                    "install-viiper-backend.ps1"));
+                string source = ScriptPath;
                 string file = Path.Combine(folder, "run.ps1");
                 File.WriteAllText(file, $@"
 $ErrorActionPreference = 'Stop'

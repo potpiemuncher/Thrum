@@ -59,7 +59,7 @@ namespace DS4WinWPF.DS4Forms
 
         private ControllerDiagramKind controllerDiagramKind;
         private bool controllerDiagramSelectorReady;
-        private bool applyingEditorBindings;
+        private int shownOutputControllerIndex;
         private double controllerCoordinateScale = 1.0;
         private double controllerCoordinateOffsetX;
         private bool usingDualSenseDiagram =>
@@ -1827,7 +1827,7 @@ namespace DS4WinWPF.DS4Forms
 
         public void Reload(int device, ProfileEntity profile = null, bool profileAlreadyLoaded = false)
         {
-            ClearProfileSettingsBinding();
+            profileSettingsTabCon.DataContext = null;
             mappingListBox.DataContext = null;
             specialActionsTab.DataContext = null;
             lightbarRect.DataContext = null;
@@ -1889,23 +1889,13 @@ namespace DS4WinWPF.DS4Forms
             specialActionsVM.LoadActions(currentProfile == null);
             mappingListVM.UpdateMappings();
             profileSettingsVM.UpdateLateProperties();
+            shownOutputControllerIndex = profileSettingsVM.TempControllerIndex;
             profileSettingsVM.PopulateTouchDisInver(touchDisInvertBtn.ContextMenu);
             profileSettingsVM.PopulateGyroMouseTrig(gyroMouseTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroMouseStickTrig(gyroMouseStickTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroSwipeTrig(gyroSwipeTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroControlsTrig(gyroControlsTrigBtn.ContextMenu);
-            // Binding the tab moves outConTypeCombo from its fallback index to
-            // the profile's output, which raises SelectionChanged. That is the
-            // editor loading, not the user choosing an output.
-            applyingEditorBindings = true;
-            try
-            {
-                profileSettingsTabCon.DataContext = profileSettingsVM;
-            }
-            finally
-            {
-                applyingEditorBindings = false;
-            }
+            profileSettingsTabCon.DataContext = profileSettingsVM;
             mappingListBox.DataContext = mappingListVM;
             specialActionsTab.DataContext = specialActionsVM;
             lightbarRect.DataContext = profileSettingsVM;
@@ -1963,24 +1953,9 @@ namespace DS4WinWPF.DS4Forms
             }
         }
 
-        // Unbinding drops the output combo to its fallback index, which is a
-        // selection change too; it must not prompt like a user's choice.
-        private void ClearProfileSettingsBinding()
-        {
-            applyingEditorBindings = true;
-            try
-            {
-                profileSettingsTabCon.DataContext = null;
-            }
-            finally
-            {
-                applyingEditorBindings = false;
-            }
-        }
-
         private void StopEditorBindings()
         {
-            ClearProfileSettingsBinding();
+            profileSettingsTabCon.DataContext = null;
             mappingListBox.DataContext = null;
             specialActionsTab.DataContext = null;
             lightbarRect.DataContext = null;
@@ -1995,23 +1970,13 @@ namespace DS4WinWPF.DS4Forms
             specialActionsVM.LoadActions(currentProfile == null);
             mappingListVM.UpdateMappings();
             profileSettingsVM.UpdateLateProperties();
+            shownOutputControllerIndex = profileSettingsVM.TempControllerIndex;
             profileSettingsVM.PopulateTouchDisInver(touchDisInvertBtn.ContextMenu);
             profileSettingsVM.PopulateGyroMouseTrig(gyroMouseTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroMouseStickTrig(gyroMouseStickTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroSwipeTrig(gyroSwipeTrigBtn.ContextMenu);
             profileSettingsVM.PopulateGyroControlsTrig(gyroControlsTrigBtn.ContextMenu);
-            // Binding the tab moves outConTypeCombo from its fallback index to
-            // the profile's output, which raises SelectionChanged. That is the
-            // editor loading, not the user choosing an output.
-            applyingEditorBindings = true;
-            try
-            {
-                profileSettingsTabCon.DataContext = profileSettingsVM;
-            }
-            finally
-            {
-                applyingEditorBindings = false;
-            }
+            profileSettingsTabCon.DataContext = profileSettingsVM;
             mappingListBox.DataContext = mappingListVM;
             specialActionsTab.DataContext = specialActionsVM;
             lightbarRect.DataContext = profileSettingsVM;
@@ -2694,8 +2659,14 @@ namespace DS4WinWPF.DS4Forms
                 // Only a choice the user makes prompts. Every profile's output
                 // is a VIIPER type, so opening the editor used to run the
                 // backend probe on the UI thread (and could show the
-                // experimental-driver notice) each time it opened.
-                if (!applyingEditorBindings &&
+                // experimental-driver notice) each time it opened. Binding also
+                // moves the combo, from its fallback index to the profile's
+                // output, and does so after the editor is shown. Only a choice
+                // changes the output itself.
+                int outputIndex = profileSettingsVM.TempControllerIndex;
+                bool chosen = outputIndex != shownOutputControllerIndex;
+                shownOutputControllerIndex = outputIndex;
+                if (chosen &&
                     ViiperSetupManager.IsViiperOutputType(profileSettingsVM.TempConType))
                 {
                     // Transport first (is the backend installed at all), then

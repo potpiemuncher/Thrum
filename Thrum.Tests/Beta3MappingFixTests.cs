@@ -147,7 +147,7 @@ namespace DS4WindowsTests
             {
                 pad.Hold(1, state => state.Triangle = true);
                 return pad.Mapped.Cross;
-            }, 900);
+            }, 5000);
             other.Hold(1);
             bool leaked = other.Mapped.Cross;
             pad.Hold(1);

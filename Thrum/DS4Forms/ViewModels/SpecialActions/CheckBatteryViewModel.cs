@@ -123,14 +123,16 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
 
             if (!notification && !lightbar)
             {
-                notificationErrors.Add("Need status option");
-                lightbarErrors.Add("Need status option");
+                valid = false;
+                notificationErrors.Add("Choose a notification, the lightbar or both to show the battery, then save again.");
+                lightbarErrors.Add("Choose a notification, the lightbar or both to show the battery, then save again.");
             }
             else if (lightbar)
             {
                 if (emptyColor == fullColor)
                 {
-                    lightbarErrors.Add("Need to set two different colors");
+                    valid = false;
+                    lightbarErrors.Add("Choose two different colors for an empty and a full battery, then save again.");
                 }
             }
 

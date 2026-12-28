@@ -20,6 +20,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 
 namespace DS4WinWPF.DS4Forms.ViewModels.Util
 {
@@ -29,6 +30,11 @@ namespace DS4WinWPF.DS4Forms.ViewModels.Util
             new Dictionary<string, List<string>>();
 
         public bool HasErrors => errors.Count > 0;
+
+        /// <summary>The first problem in words for the user, or null. Not every
+        /// control on the form can show an error next to itself.</summary>
+        public string FirstError =>
+            errors.Values.SelectMany(messages => messages).FirstOrDefault();
 
         public event EventHandler<DataErrorsChangedEventArgs> ErrorsChanged;
 

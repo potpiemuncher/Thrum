@@ -160,21 +160,28 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             List<string> holdMacroErrors = new List<string>();
             List<string> doubleTapMacroErrors = new List<string>();
 
+            // One is enough: the others then do nothing, which is a normal setup.
+            if (tapMacro.Count > 0 || holdMacro.Count > 0 || doubleTapMacro.Count > 0)
+            {
+                return true;
+            }
+
+            valid = false;
             if (tapMacro.Count == 0)
             {
-                tapMacroErrors.Add("No tap macro defined");
+                tapMacroErrors.Add("Record a macro for tap, hold or double tap first, then save again.");
                 errors["TapMacro"] = tapMacroErrors;
                 RaiseErrorsChanged("TapMacro");
             }
             if (holdMacro.Count == 0)
             {
-                holdMacroErrors.Add("No hold macro defined");
+                holdMacroErrors.Add("Record a macro for tap, hold or double tap first, then save again.");
                 errors["HoldMacro"] = holdMacroErrors;
                 RaiseErrorsChanged("HoldMacro");
             }
             if (doubleTapMacro.Count == 0)
             {
-                doubleTapMacroErrors.Add("No double tap macro defined");
+                doubleTapMacroErrors.Add("Record a macro for tap, hold or double tap first, then save again.");
                 errors["DoubleTapMacro"] = doubleTapMacroErrors;
                 RaiseErrorsChanged("DoubleTapMacro");
             }

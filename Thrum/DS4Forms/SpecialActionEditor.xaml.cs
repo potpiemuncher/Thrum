@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 using DS4WinWPF.DS4Forms.ViewModels;
 using DS4WinWPF.DS4Forms.ViewModels.SpecialActions;
+using DS4WinWPF.DS4Forms.ViewModels.Util;
 using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
@@ -259,21 +260,13 @@ namespace DS4WinWPF.DS4Forms
             if (valid)
             {
                 specialActVM.SetAction(tempAct);
-                valid = CheckActionValid(tempAct, typeId);
-                if (!valid && typeId == DS4Windows.SpecialAction.ActionTypeId.Program &&
-                    string.IsNullOrEmpty(launchProgVM.Filepath))
-                {
-                    MessageBox.Show(Window.GetWindow(this) ?? Application.Current.MainWindow,
-                        "Choose the program to launch with Browse, then save again.",
-                        "Special Action", MessageBoxButton.OK, MessageBoxImage.Information);
-                }
-                else if (!valid && typeId == DS4Windows.SpecialAction.ActionTypeId.Macro &&
-                    (macroActVM.Macro == null || macroActVM.Macro.Count == 0))
+                NotifyDataErrorBase settings = SettingsFor(typeId);
+                valid = settings != null && settings.IsValid(tempAct);
+                if (!valid && settings?.FirstError is string problem)
                 {
                     // Save used to do nothing at all here, with no reason given.
                     MessageBox.Show(Window.GetWindow(this) ?? Application.Current.MainWindow,
-                        "Record a macro first, then save again.",
-                        "Special Action", MessageBoxButton.OK, MessageBoxImage.Information);
+                        problem, "Special Action", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
             }
             else if (specialActVM.ExistingName)
@@ -287,9 +280,10 @@ namespace DS4WinWPF.DS4Forms
             {
                 UnregisterDataContext();
                 bool editMode = specialActVM.EditMode;
+                string oldName = null;
                 if (editMode && specialActVM.SavedAction.name != specialActVM.ActionName)
                 {
-                    DS4Windows.Global.RemoveAction(specialActVM.SavedAction.name);
+                    oldName = specialActVM.SavedAction.name;
                     editMode = false;
                 }
 
@@ -324,47 +318,40 @@ namespace DS4WinWPF.DS4Forms
                         break;
                 }
 
+                if (oldName != null)
+                {
+                    // Only once the renamed action exists: the other way round, a
+                    // failure in between lost it.
+                    DS4Windows.Global.RemoveAction(oldName);
+                    List<string> failed = SpecialActionReferences.RenameInProfiles(
+                        System.IO.Path.Combine(DS4Windows.Global.appdatapath, "Profiles"),
+                        oldName, tempAct.name);
+                    if (failed.Count > 0)
+                    {
+                        DS4Windows.AppLogger.LogToGui($"Special action \"{tempAct.name}\" was renamed, but these profiles " +
+                            $"could not be updated: {string.Join(", ", failed)}. Switch it on again in them.", true);
+                    }
+                }
+
                 Saved?.Invoke(this, tempAct.name);
+                SpecialActionReferences.RefreshSlots(oldName, tempAct.name);
             }
         }
 
-        private bool CheckActionValid(DS4Windows.SpecialAction action,
-            DS4Windows.SpecialAction.ActionTypeId typeId)
-        {
-            bool valid = false;
-            switch (typeId)
+        private NotifyDataErrorBase SettingsFor(DS4Windows.SpecialAction.ActionTypeId typeId) =>
+            typeId switch
             {
-                case DS4Windows.SpecialAction.ActionTypeId.Macro:
-                    valid = macroActVM.IsValid(action);
-                    break;
-                case DS4Windows.SpecialAction.ActionTypeId.Program:
-                    valid = launchProgVM.IsValid(action);
-                    break;
-                case DS4Windows.SpecialAction.ActionTypeId.Profile:
-                    valid = loadProfileVM.IsValid(action);
-                    break;
-                case DS4Windows.SpecialAction.ActionTypeId.Key:
-                    valid = pressKeyVM.IsValid(action);
-                    break;
-                case DS4Windows.SpecialAction.ActionTypeId.DisconnectBT:
-                    valid = disconnectBtVM.IsValid(action);
-                    break;
-                case DS4Windows.SpecialAction.ActionTypeId.BatteryCheck:
-                    valid = checkBatteryVM.IsValid(action);
-                    break;
-                case DS4Windows.SpecialAction.ActionTypeId.MultiAction:
-                    valid = multiActButtonVM.IsValid(action);
-                    break;
-                case DS4Windows.SpecialAction.ActionTypeId.SASteeringWheelEmulationCalibrate:
-                    valid = saSteeringWheelVM.IsValid(action);
-                    break;
-                case DS4Windows.SpecialAction.ActionTypeId.GyroCalibrate:
-                    valid = calibrateGyroVM.IsValid(action);
-                    break;
-            }
-
-            return valid;
-        }
+                DS4Windows.SpecialAction.ActionTypeId.Macro => macroActVM,
+                DS4Windows.SpecialAction.ActionTypeId.Program => launchProgVM,
+                DS4Windows.SpecialAction.ActionTypeId.Profile => loadProfileVM,
+                DS4Windows.SpecialAction.ActionTypeId.Key => pressKeyVM,
+                DS4Windows.SpecialAction.ActionTypeId.DisconnectBT => disconnectBtVM,
+                DS4Windows.SpecialAction.ActionTypeId.BatteryCheck => checkBatteryVM,
+                DS4Windows.SpecialAction.ActionTypeId.MultiAction => multiActButtonVM,
+                DS4Windows.SpecialAction.ActionTypeId.SASteeringWheelEmulationCalibrate => saSteeringWheelVM,
+                DS4Windows.SpecialAction.ActionTypeId.GyroCalibrate => calibrateGyroVM,
+                _ => null,
+            };
 
         private void ControlTriggerCheckBox_Click(object sender, RoutedEventArgs e)
         {

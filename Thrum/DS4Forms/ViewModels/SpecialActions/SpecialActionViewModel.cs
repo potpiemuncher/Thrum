@@ -34,7 +34,8 @@ public class SpecialActionViewModel : NotifyDataErrorBase
 
         if (holdInterval < 0 || holdInterval > 60)
         {
-            holdIntervalErrors.Add("Interval not valid");
+            valid = false;
+            holdIntervalErrors.Add("Enter a hold time between 0 and 60 seconds, then save again.");
             errors["HoldInterval"] = holdIntervalErrors;
             RaiseErrorsChanged("HoldInterval");
         }

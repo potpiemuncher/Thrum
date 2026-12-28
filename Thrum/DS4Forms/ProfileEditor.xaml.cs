@@ -2746,7 +2746,6 @@ namespace DS4WinWPF.DS4Forms
             if (specialActionsVM.SpecialActionIndex >= 0)
             {
                 SpecialActionItem item = specialActionsVM.CurrentSpecialActionItem;
-                int currentIndex = item.Index;
                 //int viewIndex = specialActionsVM.SpecialActionIndex;
                 //int currentIndex = specialActionsVM.ActionCol[viewIndex].Index;
                 //SpecialActionItem item = specialActionsVM.ActionCol[currentIndex];
@@ -2763,14 +2762,9 @@ namespace DS4WinWPF.DS4Forms
                 actEditor.Saved += (sender2, actionName) =>
                 {
                     DS4Windows.SpecialAction action = DS4Windows.Global.GetAction(actionName);
-                    SpecialActionItem newitem = specialActionsVM.CreateActionItem(action);
-                    newitem.Active = item.Active;
-                    newitem.Index = currentIndex;
-                    specialActionsVM.ActionCol.RemoveAt(currentIndex);
-                    specialActionsVM.ActionCol.Insert(currentIndex, newitem);
+                    KeepSavedState(() => specialActionsVM.ReplaceAction(item, action));
                     specialActionDockPanel.Children.Remove(actEditor);
                     baseSpeActPanel.Visibility = Visibility.Visible;
-                    Global.CacheExtraProfileInfo(profileSettingsVM.Device);
                 };
             }
         }
@@ -2782,8 +2776,31 @@ namespace DS4WinWPF.DS4Forms
                 SpecialActionItem item = specialActionsVM.CurrentSpecialActionItem;
                 //int currentIndex = specialActionsVM.ActionCol[specialActionsVM.SpecialActionIndex].Index;
                 //SpecialActionItem item = specialActionsVM.ActionCol[currentIndex];
-                specialActionsVM.RemoveAction(item);
-                Global.CacheExtraProfileInfo(profileSettingsVM.Device);
+                List<string> otherProfiles = SpecialActionReferences.ProfilesUsing(
+                    System.IO.Path.Combine(Global.appdatapath, "Profiles"), item.ActionName);
+                otherProfiles.RemoveAll(name => string.Equals(name, currentProfile?.Name,
+                    StringComparison.OrdinalIgnoreCase));
+                if (MessageBox.Show(Window.GetWindow(this) ?? Application.Current.MainWindow,
+                    SpecialActionsListViewModel.RemoveQuestion(item.ActionName, otherProfiles),
+                    "Remove special action", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                    MessageBoxResult.No) != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+
+                KeepSavedState(() => specialActionsVM.RemoveAction(item));
+            }
+        }
+
+        // Special actions are saved for all profiles at once, so changing one is
+        // not an unsaved change to this profile.
+        private void KeepSavedState(Action changeActions)
+        {
+            bool hadChanges = HasUnsavedChanges;
+            changeActions();
+            if (!hadChanges)
+            {
+                changeTracker.MarkSaved(CaptureProfileState());
             }
         }
 

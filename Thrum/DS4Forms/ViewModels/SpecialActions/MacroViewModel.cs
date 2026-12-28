@@ -56,7 +56,9 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
 
         public void LoadAction(SpecialAction action)
         {
-            macro = action.macro;
+            // A copy: recording writes into this list, and Cancel must leave the
+            // saved action as it was.
+            macro = new List<int>(action.macro);
             if (action.macro.Count > 0)
             {
                 MacroParser macroParser = new MacroParser(action.macro.ToArray());
@@ -120,7 +122,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             if (macro.Count == 0)
             {
                 valid = false;
-                macroErrors.Add("No macro defined");
+                macroErrors.Add("Record a macro first, then save again.");
                 errors["Macro"] = macroErrors;
                 RaiseErrorsChanged("Macro");
             }

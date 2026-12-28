@@ -176,13 +176,48 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             Global.CacheExtraProfileInfo(deviceNum);
         }
 
+        /// <summary>
+        /// Shows an edited action in the row of the old one, and gives the
+        /// profile its name, which may have changed.
+        /// </summary>
+        public void ReplaceAction(SpecialActionItem item, SpecialAction edited)
+        {
+            SpecialActionItem newItem = CreateActionItem(edited);
+            newItem.Active = item.Active;
+            newItem.Index = item.Index;
+            // In one step: a removal renumbers the rows that follow, and an
+            // insertion does not put them back.
+            actionCol[item.Index] = newItem;
+            ExportEnabledActions();
+        }
+
         public void RemoveAction(SpecialActionItem item)
         {
             Global.RemoveAction(item.SpecialAction.name);
             int itemIndex = item.Index;
             actionCol.RemoveAt(itemIndex);
             Global.ProfileActions[deviceNum].Remove(item.SpecialAction.name);
-            Global.CacheExtraProfileInfo(deviceNum);
+            SpecialActionReferences.RefreshSlots();
+        }
+
+        /// <summary>
+        /// The list is shared, so this deletes the action everywhere at once and
+        /// Cancel in the profile editor does not bring it back.
+        /// </summary>
+        internal static string RemoveQuestion(string actionName, List<string> otherProfiles)
+        {
+            const int shown = 8;
+            string question = $"Remove \"{actionName}\"?\n\n" +
+                "It is deleted for every profile right away, and closing this profile without saving does not bring it back.";
+            if (otherProfiles.Count == 0)
+            {
+                return question;
+            }
+
+            string names = string.Join("\n", otherProfiles.Take(shown));
+            int more = otherProfiles.Count - shown;
+            return question + $"\n\nOther profiles that use it:\n{names}" +
+                (more > 0 ? $"\nand {more} more" : string.Empty);
         }
     }
 

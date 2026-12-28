@@ -99,9 +99,11 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             bool valid = true;
             List<string> profileIndexErrors = new List<string>();
 
-            if (profileIndex == 0)
+            // The list selects nothing (-1) when the chosen profile is deleted.
+            if (profileIndex <= 0)
             {
-                profileIndexErrors.Add("No profile given");
+                valid = false;
+                profileIndexErrors.Add("Choose the profile to load, then save again.");
                 errors["ProfileIndex"] = profileIndexErrors;
                 RaiseErrorsChanged("ProfileIndex");
             }

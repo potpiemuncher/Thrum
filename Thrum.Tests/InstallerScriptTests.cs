@@ -28,6 +28,17 @@ namespace DS4WindowsTests
         }
 
         [TestMethod]
+        public void SetupReadsTheFileListThePackageCarries()
+        {
+            // With another name, an upgrade would find no list and leave every
+            // obsolete file behind without a word.
+            string packaging = File.ReadAllText(
+                Path.Combine(RepositoryRoot(), "utils", "post-build.py"));
+            StringAssert.Contains(packaging,
+                $"manifest_name = \"{Define("ManifestName")}\"");
+        }
+
+        [TestMethod]
         public void SetupNeverStartsThrumElevated()
         {
             // An all-users installation runs elevated; a program it starts

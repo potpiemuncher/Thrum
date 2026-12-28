@@ -135,7 +135,7 @@ your PC and go only to your controller or to the virtual controller on your PC.
 
 The only thing Thrum fetches from the internet is the list of releases from
 GitHub, once a day, to tell you about updates. The network features you can
-turn on yourself (OSC, the DSU motion server, OpenRGB) send controller state,
+turn on yourself (OSC and the DSU motion server) send controller state,
 never audio. The OSC server also takes commands, so apps on this PC can press
 buttons through it. Other devices on your network can do that only if you turn
 on **Accept messages from other devices** as well.

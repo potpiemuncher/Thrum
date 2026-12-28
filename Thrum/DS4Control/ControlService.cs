@@ -1965,17 +1965,6 @@ namespace DS4Windows
                 UpdateHidHiddenAttributes();
                 StartupDiag("UpdateHidHiddenAttributes end");
 
-                if (Global.openRGBSyncEnabled)
-                {
-                    StartupDiag($"OpenRGB start begin port={Global.openRGBServerPort}");
-                    bool openRGBStarted = OpenRGBServer.Instance.Start(Global.openRGBServerPort);
-                    StartupDiag($"OpenRGB start end started={openRGBStarted}");
-                    if (showlog)
-                        LogDebug(openRGBStarted
-                            ? $"OpenRGB server listening on port {Global.openRGBServerPort}"
-                            : $"OpenRGB server could not bind to port {Global.openRGBServerPort} - lightbar will use profile colour");
-                }
-
                 if (showlog)
                 {
                     LogDebug(DS4WinWPF.Properties.Resources.SearchingController);
@@ -2216,13 +2205,6 @@ namespace DS4Windows
             if (running)
             {
                 ServiceStopping = true;
-                if (OpenRGBServer.Instance.IsRunning)
-                {
-                    StartupDiag("ControlService.Stop OpenRGB stop begin");
-                    OpenRGBServer.Instance.Stop();
-                    StartupDiag("ControlService.Stop OpenRGB stop end");
-                }
-
                 running = false;
                 runHotPlug = false;
                 inServiceTask = true;

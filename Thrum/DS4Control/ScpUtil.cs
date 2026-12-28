@@ -657,9 +657,6 @@ namespace DS4Windows
 
         public static bool hidHideInstalled = IsHidHideInstalled();
 
-        public static bool openRGBSyncEnabled = false;
-        public static int openRGBServerPort   = 6743;
-
         public static bool fakerInputInstalled = IsFakerInputInstalled();
         public const string BLANK_FAKERINPUT_VERSION = "0.0.0.0";
         public static string fakerInputVersion = FakerInputVersion();

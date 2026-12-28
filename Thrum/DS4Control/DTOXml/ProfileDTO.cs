@@ -1080,13 +1080,13 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public GyroMouseStickInfo.OutputStick GyroMouseStickOutputStick
         {
             get; set;
-        }
+        } = GyroMouseStickInfo.DEFAULT_OUTPUT_STICK;
 
         [XmlElement("GyroMouseStickOutputStickAxes")]
         public GyroMouseStickInfo.OutputStickAxes GyroMouseStickOutputStickAxes
         {
             get; set;
-        }
+        } = GyroMouseStickInfo.DEFAULT_OUTPUT_STICK_AXES;
 
         private double _gyroMouseStickAntiDeadX = GyroMouseStickInfo.DEFAULT_ANTI_DEAD;
         [XmlElement("GyroMouseStickAntiDeadX")]
@@ -1182,7 +1182,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string LSOutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         [XmlElement("RSOutputCurveMode")]
         public string RSOutputCurveMode
@@ -1194,7 +1194,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string RSOutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         private bool _lsSquareStick;
         [XmlElement("LSSquareStick")]
@@ -1316,7 +1316,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string L2OutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         [XmlElement("L2TwoStageMode")]
         public TwoStageTriggerMode L2TwoStageMode
@@ -1392,7 +1392,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string R2OutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         [XmlElement("SXOutputCurveMode")]
         public string SXOutputCurveMode
@@ -1405,7 +1405,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string SXOutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         [XmlElement("SZOutputCurveMode")]
         public string SZOutputCurveMode
@@ -1417,7 +1417,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string SZOutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         private bool _trackballMode = BackingStore.DEFAULT_TRACKBALL_MODE;
         [XmlElement("TrackballMode")]
@@ -1583,9 +1583,10 @@ namespace DS4WinWPF.DS4Control.DTOXml
             SATriggers = BackingStore.DEFAULT_SA_TRIGGERS;
             SASteeringWheelSmoothingOptions = new SASteeringWheelSmoothingOptions();
             GyroControlsSettings = new GyroControlsSettings();
-            GyroMouseStickSmoothingSettings = new GyroMouseStickSmoothingSettings();
+            // The two gyro smoothing groups are not created here. A file
+            // without the group keeps the reset values (no smoothing method);
+            // a group without a method means one-euro.
             GyroSwipeSettings = new GyroSwipeSettings();
-            GyroMouseSmoothingSettings = new GyroMouseSmoothingSettings();
             LSOutputSettings = new StickModeOutputSettings();
             RSOutputSettings = new StickModeOutputSettings();
             DualSenseControllerSettings = new DualSenseControllerSettings();
@@ -2160,6 +2161,8 @@ namespace DS4WinWPF.DS4Control.DTOXml
                 throw new ArgumentOutOfRangeException("Device Index must be set");
             }
 
+            // A file without a colour keeps the slot's own default colour.
+            _ledColor = destination.lightbarSettingInfo[deviceIndex].ds4winSettings.m_Led;
             PostProcessXml();
 
             LightbarSettingInfo lightbarSettings = destination.lightbarSettingInfo[deviceIndex];
@@ -2923,7 +2926,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
 
     public class StickAxialDeadOptionsSerializer
     {
-        private int _deadZoneX;
+        private int _deadZoneX = StickDeadZoneInfo.DEFAULT_DEADZONE;
         [XmlElement("DeadZoneX")]
         public int DeadZoneX
         {
@@ -2931,7 +2934,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _deadZoneX = Math.Clamp(value, 0, 127);
         }
 
-        private int _deadZoneY;
+        private int _deadZoneY = StickDeadZoneInfo.DEFAULT_DEADZONE;
         [XmlElement("DeadZoneY")]
         public int DeadZoneY
         {
@@ -2939,7 +2942,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _deadZoneY = Math.Clamp(value, 0, 127);
         }
 
-        private int _maxZoneX;
+        private int _maxZoneX = StickDeadZoneInfo.DEFAULT_MAXZONE;
         [XmlElement("MaxZoneX")]
         public int MaxZoneX
         {
@@ -2947,7 +2950,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _maxZoneX = Math.Clamp(value, 0, 100);
         }
 
-        private int _maxZoneY;
+        private int _maxZoneY = StickDeadZoneInfo.DEFAULT_MAXZONE;
         [XmlElement("MaxZoneY")]
         public int MaxZoneY
         {
@@ -2955,7 +2958,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _maxZoneY = Math.Clamp(value, 0, 100);
         }
 
-        private int _antiDeadZoneX;
+        private int _antiDeadZoneX = StickDeadZoneInfo.DEFAULT_ANTIDEADZONE;
         [XmlElement("AntiDeadZoneX")]
         public int AntiDeadZoneX
         {
@@ -2963,7 +2966,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _antiDeadZoneX = Math.Clamp(value, 0, 100);
         }
 
-        private int _antiDeadZoneY;
+        private int _antiDeadZoneY = StickDeadZoneInfo.DEFAULT_ANTIDEADZONE;
         [XmlElement("AntiDeadZoneY")]
         public int AntiDeadZoneY
         {
@@ -2971,7 +2974,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _antiDeadZoneY = Math.Clamp(value, 0, 100);
         }
 
-        private double _maxOutputX;
+        private double _maxOutputX = StickDeadZoneInfo.DEFAULT_MAXOUTPUT;
         [XmlElement("MaxOutputX")]
         public double MaxOutputX
         {
@@ -2979,7 +2982,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _maxOutputX = Math.Clamp(value, 0.0, 100.0);
         }
 
-        private double _maxOutputY;
+        private double _maxOutputY = StickDeadZoneInfo.DEFAULT_MAXOUTPUT;
         [XmlElement("MaxOutputY")]
         public double MaxOutputY
         {
@@ -3191,6 +3194,10 @@ namespace DS4WinWPF.DS4Control.DTOXml
 
     public class GyroMouseSmoothingSettings : GyroMouseStickSmoothingSettings
     {
+        public GyroMouseSmoothingSettings()
+        {
+            _smoothingMinCutoff = GyroMouseInfo.DEFAULT_MINCUTOFF;
+        }
     }
 
     public class GyroSwipeSettings
@@ -3275,25 +3282,25 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public double RealWorldCalibration
         {
             get; set;
-        }
+        } = DS4Windows.FlickStickSettings.DEFAULT_REAL_WORLD_CALIBRATION;
 
         [XmlElement("FlickThreshold")]
         public double FlickThreshold
         {
             get; set;
-        }
+        } = DS4Windows.FlickStickSettings.DEFAULT_FLICK_THRESHOLD;
 
         [XmlElement("FlickTime")]
         public double FlickTime
         {
             get; set;
-        }
+        } = DS4Windows.FlickStickSettings.DEFAULT_FLICK_TIME;
 
         [XmlElement("MinAngleThreshold")]
         public double MinAngleThreshold
         {
             get; set;
-        }
+        } = DS4Windows.FlickStickSettings.DEFAULT_MIN_ANGLE_THRESHOLD;
     }
 
     public class DualSenseControllerSettings

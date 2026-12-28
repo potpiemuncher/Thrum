@@ -83,16 +83,18 @@ namespace DS4Windows
 
         /// <summary>
         /// Whether an entry already in HidHide's hidden-device list is Thrum's.
-        /// Entries this build recorded are; with no record yet (an older build
-        /// added it, and kept no record) it is treated as Thrum's once, as
-        /// before. Anything else was added by the user and is left alone.
+        /// Only the recorded ones are. Without a record every entry used to count
+        /// as Thrum's, so a controller the user had hidden before Thrum's first
+        /// start was shown to games again at the first Stop.
         /// Call under <see cref="hidHideSessionLock"/>.
         /// </summary>
-        private bool HidHideEntryIsOursLocked(string instanceId)
-        {
-            HidHideOwnershipRecord record = HidHideOwnershipLocked();
-            return record.OwnsHiddenDevice(instanceId) || !record.Existed;
-        }
+        private bool HidHideEntryIsOursLocked(string instanceId) =>
+            HidHideOwnershipLocked().OwnsHiddenDevice(instanceId);
+
+        // Tests replace this, so none of them reaches the real driver.
+        internal Func<bool, HidHideAPIDevice> openHidHide =
+            writeAccess => new HidHideAPIDevice(writeAccess);
+        private readonly HashSet<string> hidHideForeignEntriesReported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // Might be useful for ScpVBus build
         public const int EXPANDED_CONTROLLER_COUNT = 8;
         public const int MAX_DS4_CONTROLLER_COUNT = Global.MAX_DS4_CONTROLLER_COUNT;
@@ -812,7 +814,7 @@ namespace DS4Windows
             if (Global.hidHideInstalled)
             {
                 LogDebug("HidHide control device found");
-                using (HidHideAPIDevice hidHideDevice = new HidHideAPIDevice())
+                using (HidHideAPIDevice hidHideDevice = openHidHide(true))
                 {
                     if (!hidHideDevice.IsOpen())
                     {
@@ -831,7 +833,13 @@ namespace DS4Windows
                     }
 
 
-                    List<string> dosPaths = hidHideDevice.GetWhitelist();
+                    if (!hidHideDevice.TryGetWhitelist(out List<string> dosPaths,
+                        out string whitelistFailure))
+                    {
+                        StartupDiag(whitelistFailure);
+                        LogDebug($"The list of programs HidHide allows could not be read, so it was not changed. If {ExeName} cannot see your controller, add it in the HidHide Configuration Client.", true);
+                        return;
+                    }
 
                     int maxPathCheckLength = 512;
                     StringBuilder sb = new StringBuilder(maxPathCheckLength);
@@ -922,14 +930,14 @@ namespace DS4Windows
                 hidDeviceHidingForced = false; // No known equivalent in HidHide
                 hidDeviceHidingEnabled = false;
 
-                using (HidHideAPIDevice hidHideDevice = new HidHideAPIDevice(writeAccess: false))
+                using (HidHideAPIDevice hidHideDevice = openHidHide(false))
                 {
                     if (!hidHideDevice.IsOpen())
                     {
                         return;
                     }
 
-                    bool active = hidHideDevice.GetActiveState();
+                    hidHideDevice.TryGetActiveState(out bool active);
                     List<string> instances = hidHideDevice.GetBlacklist();
 
                     hidDeviceHidingEnabled = active;
@@ -1021,8 +1029,12 @@ namespace DS4Windows
             if (!Global.hidHideInstalled || dev == null) return false;
 
             string instanceId = Global.GetInstanceIdFromDevicePath(dev.HidDevice.DevicePath);
-            if (string.IsNullOrEmpty(instanceId)) return false;
+            return !string.IsNullOrEmpty(instanceId) &&
+                EnsureHidHideSession(instanceId, dev);
+        }
 
+        internal bool EnsureHidHideSession(string instanceId, DS4Device dev)
+        {
             bool alreadyManaged;
             lock (hidHideSessionLock)
             {
@@ -1033,11 +1045,17 @@ namespace DS4Windows
 
             try
             {
-                using (HidHideAPIDevice hidHideDevice = new HidHideAPIDevice())
+                using (HidHideAPIDevice hidHideDevice = openHidHide(true))
                 {
                     if (!hidHideDevice.IsOpen()) return false;
 
-                    bool active = hidHideDevice.GetActiveState();
+                    if (!hidHideDevice.TryGetActiveState(out bool active))
+                    {
+                        // Unknown, so it could not be put back at Stop either.
+                        StartupDiag($"HidHide cloaking state could not be read; not hiding {dev.DisplayName} ({instanceId})");
+                        return false;
+                    }
+
                     lock (hidHideSessionLock)
                     {
                         hidHideActiveStateBeforeManagedSession ??= active;
@@ -1099,7 +1117,14 @@ namespace DS4Windows
                     // The user hid it in the HidHide client: it is hidden, and
                     // stays hidden after Thrum stops. Thrum used to take such an
                     // entry over and delete it at Stop.
+                    // An entry left by a crash of an old version, which kept no
+                    // record, looks the same; the message says how to remove it.
                     StartupDiag($"HidHide entry for {dev.DisplayName} ({instanceId}) was added outside Thrum; left as is");
+                    if (hidHideForeignEntriesReported.Add(instanceId))
+                    {
+                        LogDebug($"{dev.DisplayName} was already hidden in HidHide, so it stays hidden from other programs when {ProductInfo.ProductName} stops. To show it to them again, untick it in the HidHide Configuration Client.");
+                    }
+
                     return true;
                 }
 
@@ -1168,7 +1193,7 @@ namespace DS4Windows
             return true;
         }
 
-        private void ReleaseHidHideManagedDevices()
+        internal void ReleaseHidHideManagedDevices()
         {
             if (!Global.hidHideInstalled) return;
 
@@ -1191,7 +1216,7 @@ namespace DS4Windows
 
             try
             {
-                using (HidHideAPIDevice hidHideDevice = new HidHideAPIDevice())
+                using (HidHideAPIDevice hidHideDevice = openHidHide(true))
                 {
                     if (!hidHideDevice.IsOpen())
                     {

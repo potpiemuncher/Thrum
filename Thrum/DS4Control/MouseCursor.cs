@@ -90,7 +90,7 @@ namespace DS4Windows
 
             GyroMouseInfo tempInfo = Global.GyroMouseInfo[deviceNumber];
             gyroSmooth = tempInfo.enableSmoothing;
-            double gyroSmoothWeight = 0.0;
+            double gyroSmoothWeight = WeightedAverageFactor(tempInfo.smoothingWeight);
 
             coefficient = (Global.getGyroSensitivity(deviceNumber) * 0.01) * gyroMouseSensSettings.mouseCoefficient;
             double offset = gyroMouseSensSettings.mouseOffset;
@@ -262,6 +262,16 @@ namespace DS4Windows
             vDirection = yMotion > 0.0 ? Direction.Positive : yMotion < 0.0 ? Direction.Negative : Direction.Neutral;
         }
 
+        /// <summary>
+        /// How much each older gyro sample counts next to the newer one in the
+        /// weighted average. The profile value used to be ignored, so every
+        /// profile felt like 0 here. 0.5 is the stock value and still means no
+        /// averaging, so profiles that never changed it feel the same; from there
+        /// up to 1.0 the smoothing gets stronger.
+        /// </summary>
+        internal static double WeightedAverageFactor(double profileWeight) =>
+            Math.Clamp((profileWeight - 0.5) * 2.0, 0.0, 1.0);
+
         public void mouseRemainderReset(SixAxisEventArgs arg)
         {
             hRemainder = vRemainder = 0.0;
@@ -352,7 +362,7 @@ namespace DS4Windows
             double bY = minY * mY;
 
             currentX = currentX > maxX ? maxX : (currentX < minX ? minX : currentX);
-            currentY = currentY > maxY ? maxY : (currentX < minY ? minY : currentY);
+            currentY = currentY > maxY ? maxY : (currentY < minY ? minY : currentY);
 
             double absX = (currentX * mX - bX) / (double)DS4Touchpad.RESOLUTION_X_MAX;
             double absY = (currentY * mY - bY) / (double)DS4Touchpad.RESOLUTION_Y_MAX;

@@ -120,17 +120,39 @@ namespace DS4Windows.DS4Control
             Sync();
         }
 
-        public override void MoveRelativeMouse(int x, int y)
+        /// <summary>
+        /// Adds a movement to what is already waiting for the next Sync. Gyro,
+        /// touchpad and stick can all move the mouse during one controller report;
+        /// storing only the last one lost the others.
+        /// </summary>
+        internal static short AddMouseMove(short pending, int delta)
         {
             const int MOUSE_MIN = -32767;
             const int MOUSE_MAX = 32767;
+            return (short)Math.Clamp((long)pending + delta, MOUSE_MIN, MOUSE_MAX);
+        }
+
+        /// <summary>
+        /// Same for the wheel. The report field is a byte that the driver reads as
+        /// signed, so the sum is kept within -127 to 127.
+        /// </summary>
+        internal static byte AddWheelMove(byte pending, int delta)
+        {
+            const int WHEEL_MIN = -127;
+            const int WHEEL_MAX = 127;
+            return unchecked((byte)(sbyte)Math.Clamp(
+                (long)unchecked((sbyte)pending) + delta, WHEEL_MIN, WHEEL_MAX));
+        }
+
+        public override void MoveRelativeMouse(int x, int y)
+        {
             //Console.WriteLine("RAW MOUSE {0} {1}", x, y);
             eventLock.EnterWriteLock();
 
             //mouseReport.ResetMousePos();
 
-            mouseReport.MouseX = (short)(x < MOUSE_MIN ? MOUSE_MIN : (x > MOUSE_MAX) ? MOUSE_MAX : x);
-            mouseReport.MouseY = (short)(y < MOUSE_MIN ? MOUSE_MIN : (y > MOUSE_MAX) ? MOUSE_MAX : y);
+            mouseReport.MouseX = AddMouseMove(mouseReport.MouseX, x);
+            mouseReport.MouseY = AddMouseMove(mouseReport.MouseY, y);
             //Console.WriteLine("LKJDFSLKJDFSLKJS {0} {1}", mouseReport.MouseX, mouseReport.MouseY);
 
             syncRelativeMouse = true;
@@ -359,8 +381,8 @@ namespace DS4Windows.DS4Control
         {
             eventLock.EnterWriteLock();
             //mouseReport.ResetMousePos();
-            mouseReport.WheelPosition = (byte)vertical;
-            mouseReport.HWheelPosition = (byte)horizontal;
+            mouseReport.WheelPosition = AddWheelMove(mouseReport.WheelPosition, vertical);
+            mouseReport.HWheelPosition = AddWheelMove(mouseReport.HWheelPosition, horizontal);
             syncRelativeMouse = true;
             //fakerInput.UpdateRelativeMouse(mouseReport);
             eventLock.ExitWriteLock();

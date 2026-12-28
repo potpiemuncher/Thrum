@@ -2067,7 +2067,8 @@
                                             <StackPanel x:Name="gyroMouseWeightedAvgPanel" Orientation="Horizontal" Margin="{StaticResource spaceMargin}" Visibility="{Binding GyroMouseWeightAvgPanelVisibility,FallbackValue='Collapsed'}">
                                                 <Label Content="Smooth Weight" Padding="0" />
                                                 <controls:DoubleUpDown d:IsHidden="True" MinWidth="60" Margin="8,0,0,0"
-                                                   Value="{Binding GyroMouseSmoothWeight}" Minimum="0.0" Maximum="1.0" Increment="0.1" />
+                                                   Value="{Binding GyroMouseSmoothWeight}" Minimum="0.0" Maximum="1.0" Increment="0.1"
+                                                   ToolTip="0.5 or lower: no smoothing. Higher values smooth more." />
                                             </StackPanel>
                                         </StackPanel>
                                     </GroupBox>

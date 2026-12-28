@@ -124,8 +124,16 @@ namespace DS4Windows.DS4Control
                 inputs++;
             }
 
-            SendInput(inputs, tempInput, (int)inputs * Marshal.SizeOf(tempInput[0]));
+            // The size is that of one INPUT. Passing the size of both made Windows
+            // reject every diagonal scroll.
+            SendInputs(inputs, tempInput, Marshal.SizeOf(tempInput[0]));
         }
+
+        /// <summary>
+        /// Lets a test read what would be sent without moving the real wheel.
+        /// </summary>
+        internal virtual uint SendInputs(uint count, INPUT[] inputs, int inputSize) =>
+            SendInput(count, inputs, inputSize);
 
         public override void PerformMouseButtonEventAlt(uint mouseButton, int type)
         {

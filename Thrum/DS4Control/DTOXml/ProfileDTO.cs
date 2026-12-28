@@ -1435,15 +1435,17 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _trackballFriction = value;
         }
 
-        private double _touchRelMouseRotation;
+        // Degrees in the file, radians in memory. The getter used to hand out
+        // the radians, so every save shrank the angle to almost nothing.
+        private double _touchRelMouseRotationRad;
         [XmlElement("TouchRelMouseRotation")]
         public double TouchRelMouseRotation
         {
-            get => _touchRelMouseRotation;
+            get => Math.Round(_touchRelMouseRotationRad * 180.0 / Math.PI, 6);
             set
             {
                 double temp = Math.Clamp(value, -180.0, 180.0);
-                _touchRelMouseRotation = temp * Math.PI / 180.0;
+                _touchRelMouseRotationRad = temp * Math.PI / 180.0;
             }
         }
 
@@ -1908,7 +1910,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             SZOutputCurveMode = source.stickOutputCurveString(source.getSZOutCurveMode(deviceIndex));
             _trackballMode = source.trackballMode[deviceIndex];
             TrackballFriction = source.trackballFriction[deviceIndex];
-            TouchRelMouseRotation = source.touchpadRelMouse[deviceIndex].rotation;
+            _touchRelMouseRotationRad = source.touchpadRelMouse[deviceIndex].rotation;
             TouchRelMouseMinThreshold = source.touchpadRelMouse[deviceIndex].minThreshold;
             TouchpadAbsMouseSettings = new TouchpadAbsMouseSettingsSerialize()
             {
@@ -1930,6 +1932,8 @@ namespace DS4WinWPF.DS4Control.DTOXml
                 MaxOutputEnabled = source.touchMStickInfo[deviceIndex].maxOutputEnabled,
                 VerticalScale = source.touchMStickInfo[deviceIndex].vertScale,
                 OutputCurve = source.touchMStickInfo[deviceIndex].outputCurve,
+                TrackballMode = source.touchMStickInfo[deviceIndex].trackballMode,
+                TrackballFriction = source.touchMStickInfo[deviceIndex].trackballFriction,
                 RotationRad = source.touchMStickInfo[deviceIndex].rotationRad,
                 SmoothingSettings = new TouchpadMouseStickSerializer.SmoothingGroupSerializer()
                 {
@@ -2559,7 +2563,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             destination.setSZOutCurveMode(deviceIndex, destination.stickOutputCurveId(SZOutputCurveMode));
             destination.trackballMode[deviceIndex] = _trackballMode;
             destination.trackballFriction[deviceIndex] = TrackballFriction;
-            destination.touchpadRelMouse[deviceIndex].rotation = TouchRelMouseRotation;
+            destination.touchpadRelMouse[deviceIndex].rotation = _touchRelMouseRotationRad;
             destination.touchpadRelMouse[deviceIndex].minThreshold = TouchRelMouseMinThreshold;
 
             if (TouchpadAbsMouseSettings != null)
@@ -2582,6 +2586,8 @@ namespace DS4WinWPF.DS4Control.DTOXml
                 destination.touchMStickInfo[deviceIndex].maxOutputEnabled = TouchpadMouseStickSettings.MaxOutputEnabled;
                 destination.touchMStickInfo[deviceIndex].vertScale = TouchpadMouseStickSettings.VerticalScale;
                 destination.touchMStickInfo[deviceIndex].outputCurve = TouchpadMouseStickSettings.OutputCurve;
+                destination.touchMStickInfo[deviceIndex].trackballMode = TouchpadMouseStickSettings.TrackballMode;
+                destination.touchMStickInfo[deviceIndex].trackballFriction = TouchpadMouseStickSettings.TrackballFriction;
                 destination.touchMStickInfo[deviceIndex].rotationRad = TouchpadMouseStickSettings.RotationRad;
                 if (TouchpadMouseStickSettings.SmoothingSettings != null)
                 {
@@ -3585,11 +3591,45 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _outputCurve = value;
         }
 
+        // Both were missing here, so turning the trackball off or changing its
+        // friction was lost at the next load. A file without them gets the
+        // defaults it always got.
+        private bool _trackballMode = TouchMouseStickInfo.TRACKBALL_MODE_DEFAULT;
+        [XmlIgnore]
+        public bool TrackballMode
+        {
+            get => _trackballMode;
+            set => _trackballMode = value;
+        }
+
+        [XmlElement("TrackballMode")]
+        public string TrackballModeString
+        {
+            get => _trackballMode.ToString();
+            set => _trackballMode = XmlDataUtilities.StrToBool(value);
+        }
+        public bool ShouldSerializeTrackballModeString()
+        {
+            return _trackballMode != TouchMouseStickInfo.TRACKBALL_MODE_DEFAULT;
+        }
+
+        private double _trackballFriction = TouchMouseStickInfo.TRACKBALL_FRICTION_DEFAULT;
+        [XmlElement("TrackballFriction")]
+        public double TrackballFriction
+        {
+            get => _trackballFriction;
+            set => _trackballFriction = value;
+        }
+        public bool ShouldSerializeTrackballFriction()
+        {
+            return _trackballFriction != TouchMouseStickInfo.TRACKBALL_FRICTION_DEFAULT;
+        }
+
         private double _rotationRad = TouchMouseStickInfo.ANG_RAD_DEFAULT;
         [XmlElement("Rotation")]
         public int Rotation
         {
-            get => (int)(_rotationRad / 180 * Math.PI);
+            get => Convert.ToInt32(_rotationRad * 180.0 / Math.PI);
             set => _rotationRad = value * Math.PI / 180.0;
         }
 

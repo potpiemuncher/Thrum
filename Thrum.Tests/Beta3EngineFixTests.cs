@@ -275,6 +275,48 @@ namespace DS4WindowsTests
             GC.SuppressFinalize(device);
             return new Mouse(slot, device);
         }
+
+        [TestMethod]
+        public void FakerInputAddsUpMovementsUntilTheNextSync()
+        {
+            Assert.AreEqual((short)3, FakerInputHandler.AddMouseMove(5, -2));
+            Assert.AreEqual((short)32767, FakerInputHandler.AddMouseMove(32000, 5000));
+            Assert.AreEqual((short)-32767, FakerInputHandler.AddMouseMove(-32000, -5000));
+            Assert.AreEqual((short)32767, FakerInputHandler.AddMouseMove(10, int.MaxValue));
+
+            Assert.AreEqual(unchecked((byte)-1), FakerInputHandler.AddWheelMove(1, -2));
+            Assert.AreEqual(unchecked((byte)-3),
+                FakerInputHandler.AddWheelMove(unchecked((byte)-2), -1));
+            Assert.AreEqual((byte)127, FakerInputHandler.AddWheelMove(120, 60));
+            Assert.AreEqual(unchecked((byte)-127),
+                FakerInputHandler.AddWheelMove(unchecked((byte)-120), -60));
+        }
+
+        [TestMethod]
+        public void FakerInputReportKeepsEveryMovementOfOneControllerReport()
+        {
+            // The constructor loads the driver library, so fill in only the two
+            // fields these methods use.
+            Type type = typeof(FakerInputHandler);
+            var handler = (FakerInputHandler)RuntimeHelpers.GetUninitializedObject(type);
+            FieldInfo reportField = type.GetField("mouseReport",
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            object report = Activator.CreateInstance(reportField.FieldType);
+            reportField.SetValue(handler, report);
+            type.GetField("eventLock", BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(handler, new ReaderWriterLockSlim());
+
+            handler.MoveRelativeMouse(4, -3);
+            handler.MoveRelativeMouse(-1, 5);
+            handler.PerformMouseWheelEvent(1, 0);
+            handler.PerformMouseWheelEvent(0, -2);
+
+            object Value(string name) => report.GetType().GetProperty(name).GetValue(report);
+            Assert.AreEqual((short)3, Value("MouseX"));
+            Assert.AreEqual((short)2, Value("MouseY"));
+            Assert.AreEqual((byte)1, Value("WheelPosition"));
+            Assert.AreEqual(unchecked((byte)-2), Value("HWheelPosition"));
+        }
     }
 
     /// <summary>

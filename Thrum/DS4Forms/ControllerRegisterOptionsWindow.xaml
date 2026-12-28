@@ -52,13 +52,16 @@
             <TabItem Header="Blank" Visibility="Collapsed">
             </TabItem>
 
-            <TabItem x:Name="ds4OptsTabItem" Header="DS4" Visibility="Collapsed">
+            <!-- Each tab gets its own data context when a controller is chosen. Until
+                 then it must have none: it would take the window's, which does not
+                 have these settings. -->
+            <TabItem x:Name="ds4OptsTabItem" Header="DS4" Visibility="Collapsed" DataContext="{x:Null}">
                 <StackPanel Visibility="{Binding Visible, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="4">
                     <CheckBox Content="{lex:Loc Copycat}" IsChecked="{Binding Options.IsCopyCat, FallbackValue='False'}" ToolTip="{lex:Loc CopycatTip}" />
                 </StackPanel>
             </TabItem>
             
-            <TabItem x:Name="dualSenseOptsTabItem" Header="DualSense" Visibility="Collapsed">
+            <TabItem x:Name="dualSenseOptsTabItem" Header="DualSense" Visibility="Collapsed" DataContext="{x:Null}">
                 <StackPanel Visibility="{Binding Visible, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="4">
                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                         <Label Content="{lex:Loc ControllerRegOptWin.PlayerLEDMode}" ContentStringFormat="{}{0}:" />
@@ -72,7 +75,7 @@
                 </StackPanel>
             </TabItem>
 
-            <TabItem x:Name="switchProOptsTabItem" Header="Switch Pro" Visibility="Collapsed">
+            <TabItem x:Name="switchProOptsTabItem" Header="Switch Pro" Visibility="Collapsed" DataContext="{x:Null}">
                 <StackPanel Visibility="{Binding Visible, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="4">
                     <TextBlock Foreground="#FFDE4343" FontWeight="Bold">
                         <Run Text="*  -  " />
@@ -86,7 +89,7 @@
                 </StackPanel>
             </TabItem>
 
-            <TabItem x:Name="joyConOptsTabItem" Header="JoyCon" Visibility="Collapsed">
+            <TabItem x:Name="joyConOptsTabItem" Header="JoyCon" Visibility="Collapsed" DataContext="{x:Null}">
                 <StackPanel Visibility="{Binding Visible, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="4">
                     <TextBlock Foreground="#FFDE4343" FontWeight="Bold">
                         <Run Text="*  -  " />

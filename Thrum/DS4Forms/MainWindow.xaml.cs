@@ -380,21 +380,27 @@ namespace DS4WinWPF.DS4Forms
                 if (!IsActive && (Global.Notifications == 2 ||
                     (Global.Notifications == 1 && e.Warning)))
                 {
-                    if (notifyIcon.IsCreated)
-                    {
-                        try
-                        {
-                            notifyIcon.ShowNotification(TrayIconViewModel.ballonTitle,
-                            e.Data, !e.Warning ? H.NotifyIcon.Core.NotificationIcon.Info :
-                            H.NotifyIcon.Core.NotificationIcon.Warning);
-                        }
-                        catch (System.InvalidOperationException)
-                        {
-                            // Ignore
-                        }
-                    }
+                    ShowTrayNotification(e.Data, !e.Warning ? H.NotifyIcon.Core.NotificationIcon.Info :
+                        H.NotifyIcon.Core.NotificationIcon.Warning);
                 }
             }));
+        }
+
+        // The tray icon can be missing, for example while Explorer restarts. An
+        // exception here would end the app.
+        private void ShowTrayNotification(string message, H.NotifyIcon.Core.NotificationIcon icon)
+        {
+            if (notifyIcon.IsCreated)
+            {
+                try
+                {
+                    notifyIcon.ShowNotification(TrayIconViewModel.ballonTitle, message, icon);
+                }
+                catch (System.InvalidOperationException)
+                {
+                    // Ignore
+                }
+            }
         }
 
         private void SetupEvents()
@@ -828,8 +834,7 @@ Suspend support not enabled.", true);
         {
             if (!IsActive && (Global.Notifications == 2))
             {
-                notifyIcon.ShowNotification(TrayIconViewModel.ballonTitle,
-                    message, H.NotifyIcon.Core.NotificationIcon.Info);
+                ShowTrayNotification(message, H.NotifyIcon.Core.NotificationIcon.Info);
             }
         }
 
@@ -1358,6 +1363,12 @@ Suspend support not enabled.", true);
             if (profile != null)
             {
                 ShowProfileEditor(controller.DevIndex, profile);
+            }
+            else
+            {
+                MessageBox.Show(this,
+                    "This controller has no saved profile to edit. Choose a profile for it first.",
+                    ProductInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
 
@@ -2471,6 +2482,8 @@ Suspend support not enabled.", true);
             settingsWrapVM?.ViiperDriverStatus.Apply(readiness);
             mainWinVM.ApplyNativePs5Prerequisites(readiness, e.Status?.Ready == true);
             RefreshNativePs5SheetInputs();
+            // The rest of the VIIPER section in Settings.
+            RefreshViiperStatusText();
         }
 
         private void NativePs5Sheet_RecheckRequested(object sender, EventArgs e)
@@ -3711,8 +3724,19 @@ Suspend support not enabled.", true);
                     "Profiles", $"{entity.Name}.xml");
 
                 // Disallow renaming Default profile
-                if (entity.Name != "Default" &&
-                    File.Exists(filename))
+                if (entity.Name == "Default")
+                {
+                    MessageBox.Show(this,
+                        "The Default profile cannot be renamed. Duplicate it to get a copy with another name.",
+                        ProductInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                else if (!File.Exists(filename))
+                {
+                    MessageBox.Show(this,
+                        $"The file of the profile \"{entity.Name}\" is missing, so it cannot be renamed.",
+                        ProductInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                else
                 {
                     RenameProfileWindow renameWin = new RenameProfileWindow();
                     renameWin.ChangeProfileName(entity.Name);

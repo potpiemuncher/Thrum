@@ -154,6 +154,12 @@ namespace DS4WinWPF.DS4Forms.ViewModels
 
         public int FindTabOptionsIndex()
         {
+            // Ctrl+click clears the selection.
+            if (controllerSelectedIndex < 0)
+            {
+                return 0;
+            }
+
             ControllerOptionsStore currentStore =
                 controllerOptionsStores[controllerSelectedIndex];
 
@@ -187,6 +193,12 @@ namespace DS4WinWPF.DS4Forms.ViewModels
 
         public void FindFittingDataContext()
         {
+            if (controllerSelectedIndex < 0)
+            {
+                dataContextObject = null;
+                return;
+            }
+
             ControllerOptionsStore currentStore =
                 controllerOptionsStores[controllerSelectedIndex];
 

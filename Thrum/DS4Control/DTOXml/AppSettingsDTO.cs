@@ -880,7 +880,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         }
         public bool ShouldSerializeCustomLed7String()
         {
-            return Global.MAX_DS4_CONTROLLER_COUNT > 7;
+            return Global.MAX_DS4_CONTROLLER_COUNT >= 7;
         }
 
         [XmlIgnore]

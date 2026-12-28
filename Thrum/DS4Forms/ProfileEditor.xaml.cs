@@ -1700,9 +1700,56 @@ namespace DS4WinWPF.DS4Forms
                 TimeSpan.FromMilliseconds(190)) { EasingFunction = easing });
         }
 
-        public void CancelEdit()
+        private readonly ProfileChangeTracker changeTracker = new ProfileChangeTracker();
+        private bool askingAboutChanges;
+
+        /// <summary>True when closing the editor now would lose something.</summary>
+        public bool HasUnsavedChanges =>
+            (currentProfile == null && !string.IsNullOrWhiteSpace(profileNameTxt.Text)) ||
+            changeTracker.HasChanged(CaptureProfileState());
+
+        private string CaptureProfileState() =>
+            ProfileChangeTracker.Capture(Global.store, deviceNum,
+                profileSettingsVM.TempConType, profileSettingsVM.TempBTPollRateIndex);
+
+        /// <summary>
+        /// Leaves the editor, asking first when there are unsaved changes. Every
+        /// way out comes here: Cancel, Back to Profiles, closing the window and
+        /// Exit in the tray.
+        /// </summary>
+        /// <returns>False when the editor stays open.</returns>
+        public bool TryClose()
         {
-            CancelBtn_Click(this, new RoutedEventArgs());
+            if (askingAboutChanges)
+            {
+                return false;
+            }
+
+            // A value still being typed is stored when its box loses the focus,
+            // which closing the window does not cause by itself.
+            saveBtn.Focus();
+
+            askingAboutChanges = true;
+            try
+            {
+                return UnsavedChangesFlow.LeaveEditor(HasUnsavedChanges,
+                    AskAboutChanges, SaveAndClose, DiscardAndClose);
+            }
+            finally
+            {
+                askingAboutChanges = false;
+            }
+        }
+
+        private UnsavedChangesChoice AskAboutChanges()
+        {
+            UnsavedChangesDialog dialog = new UnsavedChangesDialog(
+                currentProfile?.Name ?? profileNameTxt.Text)
+            {
+                Owner = Window.GetWindow(this),
+            };
+            dialog.ShowDialog();
+            return dialog.Choice;
         }
 
         public void DeactivateLiveReadings()
@@ -1908,6 +1955,8 @@ namespace DS4WinWPF.DS4Forms
             view.SortDescriptions.Add(new SortDescription("ActionName", ListSortDirection.Ascending));
             view.Refresh();
 
+            changeTracker.MarkSaved(CaptureProfileState());
+
             if (profileSettingsVM.UseControllerReadout)
             {
                 inputTimer.Start();
@@ -1981,6 +2030,11 @@ namespace DS4WinWPF.DS4Forms
 
         private void CancelBtn_Click(object sender, RoutedEventArgs e)
         {
+            TryClose();
+        }
+
+        private void DiscardAndClose()
+        {
             if (profileSettingsVM.FuncDevNum < ControlService.CURRENT_DS4_CONTROLLER_LIMIT)
             {
                 App.rootHub.setRumble(0, 0, profileSettingsVM.FuncDevNum);
@@ -1988,21 +2042,30 @@ namespace DS4WinWPF.DS4Forms
 
             Global.outDevTypeTemp[deviceNum] = OutContType.ViiperX360;
             profileTriggerLabControl.RestorePhysicalProfileEffects();
-            // Run profile loading in Task. Need to still wait for Task to finish
-            Task.Run(() =>
+            // Run profile loading in Task. Need to still wait for Task to finish:
+            // closing before it did let Exit, or an Auto Profiles rule, run while
+            // the discarded edits were still being replaced.
+            try
             {
-                DS4Device device = deviceNum >= 0 && deviceNum < ControlService.CURRENT_DS4_CONTROLLER_LIMIT
-                    ? App.rootHub.DS4Controllers[deviceNum]
-                    : null;
-                if (device != null)
+                Task.Run(() =>
                 {
-                    device.RunWithReportingPaused(() => { Global.LoadProfile(deviceNum, false, App.rootHub); });
-                }
-                else
-                {
-                    Global.LoadProfile(deviceNum, false, App.rootHub);
-                }
-            });
+                    DS4Device device = deviceNum >= 0 && deviceNum < ControlService.CURRENT_DS4_CONTROLLER_LIMIT
+                        ? App.rootHub.DS4Controllers[deviceNum]
+                        : null;
+                    if (device != null)
+                    {
+                        device.RunWithReportingPaused(() => { Global.LoadProfile(deviceNum, false, App.rootHub); });
+                    }
+                    else
+                    {
+                        Global.LoadProfile(deviceNum, false, App.rootHub);
+                    }
+                }).Wait();
+            }
+            catch (AggregateException ex)
+            {
+                AppLogger.LogToGui($"Could not reload the saved profile: {ex.GetBaseException().Message}", true);
+            }
 
             Closed?.Invoke(this, EventArgs.Empty);
         }
@@ -2152,6 +2215,11 @@ namespace DS4WinWPF.DS4Forms
 
         private void SaveBtn_Click(object sender, RoutedEventArgs e)
         {
+            SaveAndClose();
+        }
+
+        private bool SaveAndClose()
+        {
             if (profileSettingsVM.UseDs3PitchRollSim)
             {
                 // change controller type to DS4 if the DS3 pitch and roll sim is on
@@ -2170,6 +2238,8 @@ namespace DS4WinWPF.DS4Forms
                 profileTriggerLabControl.RestorePhysicalProfileEffects();
                 Closed?.Invoke(this, EventArgs.Empty);
             }
+
+            return saved;
         }
 
         // The DS3 pitch/roll simulation is read when the service starts. This
@@ -2227,6 +2297,18 @@ namespace DS4WinWPF.DS4Forms
                 }
 
                 SetLateProperties(false);
+                // Written first. A failed save used to count as saved: the editor
+                // closed, and the reload below brought the old settings back.
+                bool written = Global.SaveProfile(deviceNum, temp);
+                Global.CacheExtraProfileInfo(deviceNum);
+                if (!written)
+                {
+                    MessageBox.Show($"Thrum could not save \"{temp}\". Your changes are still here in the editor.\n\n" +
+                        "Check that the disk is not full and that another program is not using the profile, then save again.",
+                        "Profile not saved", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return false;
+                }
+
                 DS4Windows.Global.ProfilePath[deviceNum] =
                     DS4Windows.Global.OlderProfilePath[deviceNum] = temp;
 
@@ -2238,20 +2320,16 @@ namespace DS4WinWPF.DS4Forms
                         currentProfile.DeleteFile();
                         currentProfile.Name = temp;
                     }
-                }
 
-                if (currentProfile != null)
-                {
-                    currentProfile.SaveProfile(deviceNum);
                     currentProfile.FireSaved();
-                    result = true;
                 }
                 else
                 {
-                    Global.SaveProfile(deviceNum, temp);
                     CreatedProfile?.Invoke(this, temp);
-                    result = true;
                 }
+
+                changeTracker.MarkSaved(CaptureProfileState());
+                result = true;
             }
             else
             {
@@ -2270,6 +2348,11 @@ namespace DS4WinWPF.DS4Forms
                 c.ConvertFromString($"{Global.ASSEMBLY_RESOURCE_PREFIX}component/Resources/checked.png") as ImageSource;
         }
 
+        /// <summary>
+        /// Closes without asking and without reloading the profile. Only for the
+        /// "-command shutdown" path, where the app is going away and nobody may be
+        /// there to answer.
+        /// </summary>
         public void Close()
         {
             if (profileSettingsVM.FuncDevNum < ControlService.CURRENT_DS4_CONTROLLER_LIMIT)

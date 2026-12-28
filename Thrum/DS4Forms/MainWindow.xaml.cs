@@ -86,6 +86,8 @@ namespace DS4WinWPF.DS4Forms
         private int profileEditorReturnTabIndex = -1;
         private bool profileEditorNavigationChanging;
         private readonly HashSet<int> overviewDirtyControllerIndices = new();
+        private readonly QuickSaveFailures overviewSaveFailures = new();
+        private int profileEditorPageIndex = 1;
         private DispatcherTimer overviewProfileSaveTimer;
         private DispatcherTimer overviewStatusRefreshTimer;
         private NativePs5SetupViewModel nativePs5SetupVM;
@@ -856,6 +858,15 @@ Suspend support not enabled.", true);
         private void TrayIconVM_RequestShutdown(object sender, EventArgs e)
         {
             contextclose = true;
+            if (editor?.HasUnsavedChanges == true &&
+                (!IsVisible || WindowState == WindowState.Minimized))
+            {
+                // Closing asks about the changes. A window cannot be shown while
+                // it is closing, so it comes back first.
+                TrayIconVM_RequestOpen(sender, e);
+                Activate();
+            }
+
             this.Close();
         }
 
@@ -984,7 +995,7 @@ Suspend support not enabled.", true);
         {
             // Quick edits still waiting for the save timer belong to the profile
             // that is about to be replaced.
-            FlushOverviewQuickSettings((sender as CompositeDeviceModel).DevIndex, false);
+            FinishOverviewQuickSettings((sender as CompositeDeviceModel).DevIndex);
         }
 
         private void Item_ProfileSwitched(object sender, EventArgs e)
@@ -1232,8 +1243,38 @@ Suspend support not enabled.", true);
             FlushOverviewQuickSettings();
         }
 
+        // Saves the quick edits of a slot that is about to load something else.
+        // Whatever could not be saved is dropped with it: kept waiting, it would
+        // write the next profile's settings later.
+        private void FinishOverviewQuickSettings(int deviceIndex)
+        {
+            FlushOverviewQuickSettings(deviceIndex, false);
+            overviewDirtyControllerIndices.Remove(deviceIndex);
+            overviewSaveFailures.Forget(deviceIndex);
+        }
+
+        // A quick edit that could not be saved stays active on the controller and
+        // waits for the next change, or for the window to close.
+        private bool ReportQuickSettingSave(int deviceIndex, string profileName, bool saved)
+        {
+            if (overviewSaveFailures.Record(deviceIndex, saved))
+            {
+                AppLogger.LogToGui($"Controller {deviceIndex + 1}: your change to \"{profileName}\" " +
+                    "could not be saved. Check that the disk is not full and that another program " +
+                    "is not using the profile, then change the setting again.", true);
+            }
+
+            if (!saved)
+            {
+                overviewDirtyControllerIndices.Add(deviceIndex);
+            }
+
+            return saved;
+        }
+
         private void FlushOverviewQuickSettings(int? onlyDeviceIndex = null, bool reloadProfile = true)
         {
+            bool othersWaiting = onlyDeviceIndex.HasValue && overviewProfileSaveTimer.IsEnabled;
             overviewProfileSaveTimer.Stop();
             int[] deviceIndices = onlyDeviceIndex.HasValue
                 ? new[] { onlyDeviceIndex.Value }
@@ -1259,9 +1300,10 @@ Suspend support not enabled.", true);
                     // An auto profile is active: the edit belongs to it, and the
                     // reload must keep it active instead of switching back to the
                     // assigned profile.
-                    Global.SaveProfile(deviceIndex, profileName);
+                    bool tempSaved = Global.SaveProfile(deviceIndex, profileName);
                     Global.CacheExtraProfileInfo(deviceIndex);
-                    if (reloadProfile)
+                    // Reloading after a failed save would bring the old value back.
+                    if (ReportQuickSettingSave(deviceIndex, profileName, tempSaved) && reloadProfile)
                     {
                         DS4Device tempDevice = App.rootHub.DS4Controllers[deviceIndex];
                         tempDevice?.RunWithReportingPaused(() =>
@@ -1275,16 +1317,16 @@ Suspend support not enabled.", true);
                     .SingleOrDefault(item => item.Name == profileName);
                 if (profile != null)
                 {
-                    profile.SaveProfile(deviceIndex);
-                    if (reloadProfile)
+                    if (ReportQuickSettingSave(deviceIndex, profileName,
+                        profile.SaveProfile(deviceIndex)) && reloadProfile)
                     {
                         profile.FireSaved();
                     }
                 }
                 else
                 {
-                    Global.SaveProfile(deviceIndex, profileName);
-                    if (reloadProfile)
+                    if (ReportQuickSettingSave(deviceIndex, profileName,
+                        Global.SaveProfile(deviceIndex, profileName)) && reloadProfile)
                     {
                         DS4Device device = App.rootHub.DS4Controllers[deviceIndex];
                         if (device != null)
@@ -1297,7 +1339,9 @@ Suspend support not enabled.", true);
             }
 
             mainWinVM.RefreshSelectedControllerProperties();
-            if (overviewDirtyControllerIndices.Count > 0)
+            // Not for an edit that just failed: that would try again, and fail
+            // again, several times a second.
+            if (othersWaiting && overviewDirtyControllerIndices.Count > 0)
             {
                 overviewProfileSaveTimer.Start();
             }
@@ -1426,6 +1470,20 @@ Suspend support not enabled.", true);
             NavigateProfileEditor(mainWinVM.ProfileEditorNavigationIndex);
         }
 
+        // Back to Profiles. When the person stays in the editor, the list goes
+        // back to the page that is still showing.
+        private void LeaveProfileEditor()
+        {
+            if (editor == null || editor.TryClose())
+            {
+                return;
+            }
+
+            profileEditorNavigationChanging = true;
+            mainWinVM.ProfileEditorNavigationIndex = profileEditorPageIndex;
+            profileEditorNavigationChanging = false;
+        }
+
         private void NavigateProfileEditor(int navigationIndex)
         {
             if (editor == null)
@@ -1435,7 +1493,9 @@ Suspend support not enabled.", true);
 
             if (navigationIndex == 0)
             {
-                editor.CancelEdit();
+                // Later, because the list is still changing its selection and
+                // leaving can ask a question.
+                Dispatcher.BeginInvoke(new Action(LeaveProfileEditor));
                 return;
             }
 
@@ -1491,6 +1551,7 @@ Suspend support not enabled.", true);
                     return;
             }
 
+            profileEditorPageIndex = navigationIndex;
             mainWinVM.ProfileEditorSectionTitle = title;
             mainWinVM.ProfileEditorSectionDescription = description;
 
@@ -1612,35 +1673,32 @@ Suspend support not enabled.", true);
         {
             FlushOverviewQuickSettings(reloadProfile: false);
 
-            if (editor != null)
+            // If this method was called directly without sender object then the app closes no matter what: skip every question
+            if (sender == null)
             {
-                editor.Close();
-                e.Cancel = true;
-                return;
-            }
-            else if (contextclose)
-            {
-                return;
-            }
-            else if (Global.CloseMini)
-            {
-                WindowState = WindowState.Minimized;
-                e.Cancel = true;
+                editor?.Close();
                 return;
             }
 
-            // If this method was called directly without sender object then skip the confirmation dialogbox
-            if (sender != null && conLvViewModel.ControllerCol.Count > 0)
+            WindowCloseOutcome outcome = UnsavedChangesFlow.CloseWindow(
+                ViiperOutDevice.ShutdownInProgress,
+                () => editor == null || editor.TryClose(),
+                contextclose, Global.CloseMini, ConfirmClose);
+            // Exit was answered either way. Left set after a Cancel, the next X
+            // would close Thrum without asking.
+            contextclose = false;
+            if (outcome == WindowCloseOutcome.Minimize)
             {
-                MessageBoxResult result = MessageBox.Show(Properties.Resources.CloseConfirm, Properties.Resources.Confirm,
-                        MessageBoxButton.YesNo, MessageBoxImage.Question);
-                if (result == MessageBoxResult.No)
-                {
-                    e.Cancel = true;
-                    return;
-                }
+                WindowState = WindowState.Minimized;
             }
+
+            e.Cancel = outcome != WindowCloseOutcome.Close;
         }
+
+        private bool ConfirmClose() =>
+            conLvViewModel.ControllerCol.Count == 0 ||
+            MessageBox.Show(Properties.Resources.CloseConfirm, Properties.Resources.Confirm,
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.No;
 
         private void MainDS4Window_Closed(object sender, EventArgs e)
         {
@@ -3412,6 +3470,7 @@ Suspend support not enabled.", true);
             // The editor reloads the slot from disk, which would lose quick edits
             // still waiting for the save timer.
             FlushOverviewQuickSettings(reloadProfile: false);
+            FinishOverviewQuickSettings(device);
             ProfileEditSession.Begin(device);
             profileEditorReturnTabIndex = mainTabCon.SelectedIndex;
             profilesBrowserPanel.Visibility = Visibility.Collapsed;

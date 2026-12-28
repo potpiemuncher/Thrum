@@ -2045,11 +2045,7 @@ namespace DS4Windows
 
         public static event EventHandler DebouncingMsChanged;
 
-        public static bool UseDs3PitchRollSim
-        {
-            get => m_Config.useDs3PitchRollSim;
-            set => m_Config.useDs3PitchRollSim = value;
-        }
+        public static bool[] UseDs3PitchRollSim => m_Config.useDs3PitchRollSim;
 
         // controller/profile specfic values
         public static ButtonMouseInfo[] ButtonMouseInfos => m_Config.buttonMouseInfos;
@@ -4333,7 +4329,9 @@ namespace DS4Windows
             false, false, false, false, false, false, false, false, false
         };
 
-        public bool useDs3PitchRollSim = false;
+        // Saved in each profile, so each slot has its own. As one shared value,
+        // loading any profile switched it for every controller.
+        public bool[] useDs3PitchRollSim = new bool[Global.TEST_PROFILE_ITEM_COUNT];
 
         public ControlServiceDeviceOptions deviceOptions =
             new ControlServiceDeviceOptions();

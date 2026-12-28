@@ -1267,18 +1267,18 @@ namespace DS4WinWPF.DS4Forms
 
             hoverIndexes[gyroZNBtn] = 33;
             hoverIndexes[gyroZPBtn] = 34;
-            hoverIndexes[gyroXNBtn] = 35;
-            hoverIndexes[gyroXPBtn] = 36;
+            hoverIndexes[gyroXNBtn] = mappingListVM.ControlIndexMap[DS4Controls.GyroXNeg];
+            hoverIndexes[gyroXPBtn] = mappingListVM.ControlIndexMap[DS4Controls.GyroXPos];
 
             hoverIndexes[swipeUpBtn] = 37;
             hoverIndexes[swipeDownBtn] = 38;
             hoverIndexes[swipeLeftBtn] = 39;
             hoverIndexes[swipeRightBtn] = 40;
 
-            hoverIndexes[fnlConBtn] = 41;
-            hoverIndexes[fnrConBtn] = 42;
-            hoverIndexes[brpConBtn] = 43;
-            hoverIndexes[blpConBtn] = 44;
+            hoverIndexes[fnlConBtn] = mappingListVM.ControlIndexMap[DS4Controls.FnL];
+            hoverIndexes[fnrConBtn] = mappingListVM.ControlIndexMap[DS4Controls.FnR];
+            hoverIndexes[brpConBtn] = mappingListVM.ControlIndexMap[DS4Controls.BRP];
+            hoverIndexes[blpConBtn] = mappingListVM.ControlIndexMap[DS4Controls.BLP];
         }
 
         private void PopulateHoverLocations()
@@ -1883,8 +1883,7 @@ namespace DS4WinWPF.DS4Forms
             }
 
             conReadingsUserCon.EnableControl(false);
-            axialLSStickControl.UseDevice(Global.LSModInfo[device]);
-            axialRSStickControl.UseDevice(Global.RSModInfo[device]);
+            BindChildControls();
 
             specialActionsVM.LoadActions(currentProfile == null);
             mappingListVM.UpdateMappings();
@@ -1934,11 +1933,6 @@ namespace DS4WinWPF.DS4Forms
             conReadingsUserCon.RsDriftX = profileSettingsVM.RightStickDriftXAxis;
             conReadingsUserCon.RsDriftY = profileSettingsVM.RightStickDriftYAxis;
 
-            axialLSStickControl.AxialVM.DeadZoneXChanged += UpdateReadingsLsDeadZoneX;
-            axialLSStickControl.AxialVM.DeadZoneYChanged += UpdateReadingsLsDeadZoneY;
-            axialRSStickControl.AxialVM.DeadZoneXChanged += UpdateReadingsRsDeadZoneX;
-            axialRSStickControl.AxialVM.DeadZoneYChanged += UpdateReadingsRsDeadZoneY;
-
             // Sort special action list by action name
             CollectionView view = (CollectionView)CollectionViewSource.GetDefaultView(specialActionsVM.ActionCol);
             view.SortDescriptions.Clear();
@@ -1965,8 +1959,24 @@ namespace DS4WinWPF.DS4Forms
             axialRSStickControl.UnregisterDataContext();
         }
 
+        // The controls StopEditorBindings disconnects on their own. Applying a
+        // preset has to connect them again, or they stay dead until the editor
+        // is reopened.
+        private void BindChildControls()
+        {
+            touchButtonUC.RegisterDataContext();
+            axialLSStickControl.UseDevice(Global.LSModInfo[deviceNum]);
+            axialRSStickControl.UseDevice(Global.RSModInfo[deviceNum]);
+
+            axialLSStickControl.AxialVM.DeadZoneXChanged += UpdateReadingsLsDeadZoneX;
+            axialLSStickControl.AxialVM.DeadZoneYChanged += UpdateReadingsLsDeadZoneY;
+            axialRSStickControl.AxialVM.DeadZoneXChanged += UpdateReadingsRsDeadZoneX;
+            axialRSStickControl.AxialVM.DeadZoneYChanged += UpdateReadingsRsDeadZoneY;
+        }
+
         private void RefreshEditorBindings()
         {
+            BindChildControls();
             specialActionsVM.LoadActions(currentProfile == null);
             mappingListVM.UpdateMappings();
             profileSettingsVM.UpdateLateProperties();
@@ -2849,48 +2859,9 @@ namespace DS4WinWPF.DS4Forms
 
             if (activeWin && profileSettingsVM.UseControllerReadout)
             {
-                int index = -1;
-                switch(Program.rootHub.GetActiveInputControl(tempDeviceNum))
-                {
-                    case DS4Controls.None: break;
-                    case DS4Controls.Cross: index = 0; break;
-                    case DS4Controls.Circle: index = 1; break;
-                    case DS4Controls.Square: index = 2; break;
-                    case DS4Controls.Triangle: index = 3; break;
-                    case DS4Controls.Options: index = 4; break;
-                    case DS4Controls.Share: index = 5; break;
-                    case DS4Controls.DpadUp: index = 6; break;
-                    case DS4Controls.DpadDown: index = 7; break;
-                    case DS4Controls.DpadLeft: index = 8; break;
-                    case DS4Controls.DpadRight: index = 9; break;
-                    case DS4Controls.PS: index = 10; break;
-                    case DS4Controls.Mute: index = 11; break;
-                    case DS4Controls.L1: index = 12; break;
-                    case DS4Controls.R1: index = 13; break;
-                    case DS4Controls.L2: index = 14; break;
-                    case DS4Controls.R2: index = 15; break;
-                    case DS4Controls.L3: index = 16; break;
-                    case DS4Controls.R3: index = 17; break;
-                    case DS4Controls.TouchLeft: index = 18; break;
-                    case DS4Controls.TouchRight: index = 19; break;
-                    case DS4Controls.TouchMulti: index = 20; break;
-                    case DS4Controls.TouchUpper: index = 21; break;
-                    case DS4Controls.LYNeg: index = 22; break;
-                    case DS4Controls.LYPos: index = 23; break;
-                    case DS4Controls.LXNeg: index = 24; break;
-                    case DS4Controls.LXPos: index = 25; break;
-                    case DS4Controls.RYNeg: index = 26; break;
-                    case DS4Controls.RYPos: index = 27; break;
-                    case DS4Controls.RXNeg: index = 28; break;
-                    case DS4Controls.RXPos: index = 29; break;
-                    case DS4Controls.FnL: index = 30; break;
-                    case DS4Controls.FnR: index = 31; break;
-                    case DS4Controls.BLP: index = 32; break;
-                    case DS4Controls.BRP: index = 33; break;
-                    default: break;
-                }
-
-                if (index >= 0)
+                // No entry for None.
+                if (mappingListVM.ControlIndexMap.TryGetValue(
+                    Program.rootHub.GetActiveInputControl(tempDeviceNum), out int index))
                 {
                     Dispatcher.BeginInvoke((Action)(() =>
                     {

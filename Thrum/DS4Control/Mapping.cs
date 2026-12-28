@@ -860,6 +860,14 @@ namespace DS4Windows
                 return;
             }
 
+            // Trying out a "load a profile" action while its profile is open in
+            // the editor replaced the unsaved edits with the other profile.
+            if (DS4WinWPF.ProfileEditSession.Holds(device))
+            {
+                AppLogger.LogToGui($"Controller {device + 1} kept the profile that is open in the editor. Profile switching works again when you close the editor.", false);
+                return;
+            }
+
             lock (profileSwitchRequestLocks[device])
             {
                 ProfileSwitchRequest request = profileSwitchRequests[device];

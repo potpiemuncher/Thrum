@@ -43,6 +43,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -121,7 +122,11 @@
             </Grid>
         </Border>
 
-        <controls:ContentHostTabControl Grid.Row="1" x:Name="sidebarTabControl"
+        <TextBlock x:Name="autoProfilesPausedText" Grid.Row="1" Visibility="Collapsed"
+                   Text="Auto Profiles are paused while you edit. This controller's rules work again when you close the editor."
+                   TextWrapping="Wrap" Margin="14,0,14,14"
+                   Foreground="{DynamicResource MutedForegroundColor}" />
+        <controls:ContentHostTabControl Grid.Row="2" x:Name="sidebarTabControl"
                     Style="{StaticResource BridgeProfileTabControlStyle}"
                     SelectionChanged="SidebarTabControl_SelectionChanged">
             <TabItem Header="{lex:Loc Controls}">
@@ -531,7 +536,7 @@
             </TabItem>
         </controls:ContentHostTabControl>
 
-        <controls:ContentHostTabControl Grid.Row="1" x:Name="profileSettingsTabCon" Visibility="Collapsed"
+        <controls:ContentHostTabControl Grid.Row="2" x:Name="profileSettingsTabCon" Visibility="Collapsed"
                     Style="{StaticResource BridgeProfileTabControlStyle}">
             <controls:ContentHostTabControl.Resources>
                 <Thickness x:Key="spaceMargin" Bottom="8" />

@@ -1774,6 +1774,10 @@ namespace DS4WinWPF.DS4Forms
             }
         }
 
+        public void ShowAutoProfilesPaused(bool paused) =>
+            autoProfilesPausedText.Visibility =
+                paused ? Visibility.Visible : Visibility.Collapsed;
+
         public void Reload(int device, ProfileEntity profile = null, bool profileAlreadyLoaded = false)
         {
             ClearProfileSettingsBinding();

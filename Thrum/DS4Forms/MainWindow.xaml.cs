@@ -1822,15 +1822,16 @@ Suspend support not enabled.", true);
                                         else if (controller != null)
                                         {
                                             DS4Device device = controller.Device;
-                                            Task.Run(() =>
-                                            {
+                                            bool loaded = Task.Run(() =>
+                                                ProfileEditSession.RunUnlessEditing(tdevice, () =>
                                                 device.RunWithReportingPaused(() =>
                                                 {
                                                     Global.LoadTempProfile(tdevice, strData[2], true, Program.rootHub);
-                                                });
-                                            }).Wait();
+                                                }))).Result;
 
-                                            string prolog = string.Format(Properties.Resources.UsingProfile, (tdevice + 1).ToString(), strData[2], $"{device.Battery}");
+                                            string prolog = loaded ?
+                                                string.Format(Properties.Resources.UsingProfile, (tdevice + 1).ToString(), strData[2], $"{device.Battery}") :
+                                                $"Controller {tdevice + 1} kept the profile that is open in the editor. Close the editor before switching profiles.";
                                             Program.rootHub.LogDebug(prolog);
                                         }
                                     }
@@ -3362,6 +3363,7 @@ Suspend support not enabled.", true);
             }
 
             editor = null;
+            ProfileEditSession.End();
             mainWinVM.ProfileEditorMode = false;
             mainWinVM.EditingProfileName = "Profile";
             mainWinVM.SetEditingControllerContext(null);
@@ -3407,6 +3409,10 @@ Suspend support not enabled.", true);
                 : null;
 
             profileEditorLoading = true;
+            // The editor reloads the slot from disk, which would lose quick edits
+            // still waiting for the save timer.
+            FlushOverviewQuickSettings(reloadProfile: false);
+            ProfileEditSession.Begin(device);
             profileEditorReturnTabIndex = mainTabCon.SelectedIndex;
             profilesBrowserPanel.Visibility = Visibility.Collapsed;
             profOptsToolbar.Visibility = Visibility.Collapsed;
@@ -3458,6 +3464,7 @@ Suspend support not enabled.", true);
                         App.rootHub.DS4Controllers[device] : null;
                     await Task.Run(() =>
                     {
+                        ProfileEditSession.WaitForRunningLoad(device);
                         bool ran = false;
                         editedPad?.HaltReportingRunAction(() =>
                         {
@@ -3472,6 +3479,10 @@ Suspend support not enabled.", true);
                     });
                     profileAlreadyLoaded = true;
                 }
+                else
+                {
+                    await Task.Run(() => ProfileEditSession.WaitForRunningLoad(device));
+                }
                 LogOpenPhase("profile loaded");
 
                 editor = new ProfileEditor(device, controllerContextDevice);
@@ -3480,6 +3491,8 @@ Suspend support not enabled.", true);
                 editor.Closed += ProfileEditor_Closed;
                 editor.ProfileNameChanged += Editor_ProfileNameChanged;
                 editor.NavigationRequested += NavigateProfileEditor;
+                editor.ShowAutoProfilesPaused(ProfileEditSession.IsEditingController &&
+                    autoProfileHolder.AutoProfileColl.Count > 0);
                 editor.Reload(device, entity, profileAlreadyLoaded);
                 LogOpenPhase("editor bindings refreshed");
 
@@ -3511,6 +3524,7 @@ Suspend support not enabled.", true);
                 }
 
                 editor = null;
+                ProfileEditSession.End();
             }
             finally
             {
@@ -3529,7 +3543,7 @@ Suspend support not enabled.", true);
         private void Editor_CreatedProfile(ProfileEditor sender, string profile)
         {
             profileListHolder.AddProfileSort(profile);
-            FindController(sender.DeviceNum)?.SwitchProfile(profile);
+            FindController(sender.DeviceNum)?.SwitchProfile(profile, fromEditor: true);
         }
 
         private void NotifyIcon_TrayMouseDoubleClick(object sender, RoutedEventArgs e)

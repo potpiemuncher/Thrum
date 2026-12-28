@@ -582,13 +582,23 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         /// the load to a ComboBox on the Controllers page, which does not exist
         /// until that page has been opened, so nothing happened.
         /// </summary>
+        /// <param name="profileName">The profile to run.</param>
+        /// <param name="fromEditor">True when the editor open on this controller
+        /// has just saved this profile as a new one.</param>
         /// <returns>True when the profile was loaded. False when it does not
-        /// exist or is already the one running.</returns>
-        public bool SwitchProfile(string profileName)
+        /// exist, is already the one running, or the controller's profile is
+        /// open in the editor.</returns>
+        public bool SwitchProfile(string profileName, bool fromEditor = false)
         {
             ProfileEntity target = FindProfile(profileName);
             if (target == null || IsSynchronizingRuntimeProfile)
             {
+                return false;
+            }
+
+            if (!fromEditor && ProfileEditSession.Holds(devIndex))
+            {
+                DS4Windows.AppLogger.LogToGui($"Controller {devIndex + 1} kept the profile that is open in the editor. Close the editor before switching profiles.", true);
                 return false;
             }
 

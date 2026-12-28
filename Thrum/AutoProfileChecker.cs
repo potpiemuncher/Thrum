@@ -141,9 +141,7 @@ namespace DS4WinWPF
                                 continue;
                             }
 
-                            if ((Global.useTempProfile[j] && tempname != Global.tempprofilename[j]) ||
-                                (!Global.useTempProfile[j] && tempname != Global.ProfilePath[j]) ||
-                                forceLoadProfile)
+                            if (RuleNeedsLoad(j, tempname, forceLoadProfile))
                             {
                                 if (autoProfileDebugLogLevel > 0)
                                     DS4Windows.AppLogger.LogToGui($"DEBUG: Auto-Profile. LoadProfile Controller {j + 1}={tempname}  DeviceRule={controllerProfileEntity.DeviceOption}", false, true);
@@ -159,11 +157,11 @@ namespace DS4WinWPF
                                 {
                                     // Wait for controller to be in a wait period
                                     int tempInd = j;
-                                    device.RunWithReportingPaused(() =>
+                                    ProfileEditSession.RunUnlessEditing(j, () => device.RunWithReportingPaused(() =>
                                     {
                                         Global.LoadTempProfile(tempInd, tempname, true, Program.rootHub); // j is controller index, i is filename
                                                                                                             // if (LaunchProgram[j] != string.Empty) Process.Start(LaunchProgram[j]);
-                                    });
+                                    }));
                                 }
                                 else
                                 {
@@ -174,12 +172,13 @@ namespace DS4WinWPF
                             else
                             {
                                 if (autoProfileDebugLogLevel > 0)
-                                    DS4Windows.AppLogger.LogToGui($"DEBUG: Auto-Profile. LoadProfile Controller {j + 1}={tempname} (already loaded)", false, true);
+                                    DS4Windows.AppLogger.LogToGui($"DEBUG: Auto-Profile. LoadProfile Controller {j + 1}={tempname} ({(ProfileEditSession.Holds(j) ? "open in the editor, skipped" : "already loaded")})", false, true);
                             }
                         }
                     }
 
-                    if (turnOffDS4WinApp)
+                    // Stopping the service would also drop the unsaved edits.
+                    if (turnOffDS4WinApp && !ProfileEditSession.IsEditingController)
                     {
                         turnOffTemp = true;
                         if (App.rootHub.running)
@@ -210,7 +209,7 @@ namespace DS4WinWPF
                     tempAutoProfile = null;
                     for (int j = 0; j < ControlService.CURRENT_DS4_CONTROLLER_LIMIT; j++)
                     {
-                        if (Global.useTempProfile[j])
+                        if (Global.useTempProfile[j] && !ProfileEditSession.Holds(j))
                         {
                             if (DS4Windows.Global.AutoProfileRevertDefaultProfile)
                             {
@@ -228,10 +227,10 @@ namespace DS4WinWPF
                                 {
                                     // Wait for controller to be in a wait period
                                     int tempInd = j;
-                                    device.RunWithReportingPaused(() =>
+                                    ProfileEditSession.RunUnlessEditing(j, () => device.RunWithReportingPaused(() =>
                                     {
                                         Global.LoadProfile(tempInd, false, Program.rootHub);
-                                    });
+                                    }));
                                 }
                                 else
                                 {
@@ -247,6 +246,24 @@ namespace DS4WinWPF
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Whether a matching rule has to load its profile now. Never while that
+        /// controller's profile is open in the editor. The rules are checked
+        /// every second, so a rule that still matches applies by itself once the
+        /// editor closes.
+        /// </summary>
+        internal static bool RuleNeedsLoad(int slot, string ruleProfile, bool force)
+        {
+            if (ProfileEditSession.Holds(slot))
+            {
+                return false;
+            }
+
+            return (Global.useTempProfile[slot] && ruleProfile != Global.tempprofilename[slot]) ||
+                (!Global.useTempProfile[slot] && ruleProfile != Global.ProfilePath[slot]) ||
+                force;
         }
 
         private AutoProfileEntity SelectProfileEntityForController(List<AutoProfileEntity> matchedProfileEntities, DS4Device device)

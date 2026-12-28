@@ -145,45 +145,53 @@ namespace DS4Windows
 
         public void ResetToggleGyroModes()
         {
-            currentToggleGyroControls = false;
-
-            previousTriggerActivated = false;
+            Array.Clear(gyroToggleStates);
             triggeractivated = false;
         }
 
         bool triggeractivated = false;
-        bool previousTriggerActivated = false;
         bool useReverseRatchet = false;
 
-        private bool toggleGyroControls = true;
+        // One per gyro mode. A DualShock 3 checks the Controls trigger on every
+        // report before the active mode checks its own, so one shared state would
+        // be flipped by the wrong trigger.
+        private struct GyroToggleState
+        {
+            public bool on;
+            public bool triggerWasActive;
+        }
+
+        private readonly GyroToggleState[] gyroToggleStates =
+            new GyroToggleState[(int)GyroOutMode.Passthru + 1];
+
+        // Read from the loaded profile. Copies kept here went stale on a blank or
+        // preset profile, and started as true on a reconnect that skips the load.
         public bool ToggleGyroControls
         {
-            get => toggleGyroControls;
+            get => Global.GetGyroControlsInfo(deviceNum).triggerToggle;
             set
             {
-                toggleGyroControls = value;
+                Global.GetGyroControlsInfo(deviceNum).triggerToggle = value;
                 ResetToggleGyroModes();
             }
         }
 
-        private bool toggleGyroMouse = true;
         public bool ToggleGyroMouse
         {
-            get => toggleGyroMouse;
+            get => Global.GyroMouseToggle[deviceNum];
             set
             {
-                toggleGyroMouse = value;
+                Global.GyroMouseToggle[deviceNum] = value;
                 ResetToggleGyroModes();
             }
         }
 
-        private bool toggleGyroStick = true;
         public bool ToggleGyroStick
         {
-            get => toggleGyroStick;
+            get => Global.GyroMouseStickToggle[deviceNum];
             set
             {
-                toggleGyroStick = value;
+                Global.GyroMouseStickToggle[deviceNum] = value;
                 ResetToggleGyroModes();
             }
         }
@@ -210,8 +218,6 @@ namespace DS4Windows
             }
             private set => touchEnded = value;
         }
-
-        bool currentToggleGyroControls = false;
 
         bool previousUnchangedTouchJoyFrame = false;
         int previousTouchDX = 0;
@@ -321,23 +327,27 @@ namespace DS4Windows
         {
             string[] ss = [];
             var andCond = false;
+            var toggle = false;
             useReverseRatchet = Global.getGyroTriggerTurns(deviceNum);
             if (mode == GyroOutMode.Controls)
             {
                 GyroControlsInfo controlsMapInfo = Global.GetGyroControlsInfo(deviceNum);
                 ss = controlsMapInfo.triggers.Split(',');
                 andCond = controlsMapInfo.triggerCond;
+                toggle = ToggleGyroControls;
             }
             else if (mode == GyroOutMode.Mouse)
             {
                 ss = Global.getSATriggers(deviceNum).Split(',');
                 andCond = Global.getSATriggerCond(deviceNum);
+                toggle = ToggleGyroMouse;
             }
             else if (mode == GyroOutMode.MouseJoystick)
             {
                 useReverseRatchet = Global.GetGyroMouseStickTriggerTurns(deviceNum);
                 ss = Global.GetSAMouseStickTriggers(deviceNum).Split(',');
                 andCond = Global.GetSAMouseStickTriggerCond(deviceNum);
+                toggle = ToggleGyroStick;
             }
             var i = 0;
             triggeractivated = andCond;
@@ -359,19 +369,20 @@ namespace DS4Windows
                     }
                 }
             }
-            if (toggleGyroControls)
+            ref GyroToggleState toggleState = ref gyroToggleStates[(int)mode];
+            if (toggle)
             {
-                if (triggeractivated && triggeractivated != previousTriggerActivated)
+                if (triggeractivated && !toggleState.triggerWasActive)
                 {
-                    currentToggleGyroControls = !currentToggleGyroControls;
+                    toggleState.on = !toggleState.on;
                 }
 
-                previousTriggerActivated = triggeractivated;
-                triggeractivated = currentToggleGyroControls;
+                toggleState.triggerWasActive = triggeractivated;
+                triggeractivated = toggleState.on;
             }
             else
             {
-                previousTriggerActivated = triggeractivated;
+                toggleState.triggerWasActive = triggeractivated;
             }
 
             return triggeractivated;

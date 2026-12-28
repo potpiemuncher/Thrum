@@ -175,6 +175,106 @@ namespace DS4WindowsTests
 
         private static SixAxisEventArgs Gyro(int x) => new SixAxisEventArgs(
             DateTime.UtcNow, new SixAxis(x, 0, 0, 0, 0, 0, 0.004));
+
+        [DataTestMethod]
+        [DataRow(GyroOutMode.Controls)]
+        [DataRow(GyroOutMode.Mouse)]
+        [DataRow(GyroOutMode.MouseJoystick)]
+        public void GyroToggleFollowsTheSettingOfItsOwnMode(GyroOutMode mode)
+        {
+            using var gyro = new GyroToggleFixture();
+            gyro.SetToggle(mode, true);
+            Assert.IsFalse(gyro.Report(mode, false));
+            Assert.IsTrue(gyro.Report(mode, true), "first press switches on");
+            Assert.IsTrue(gyro.Report(mode, false), "it stays on after letting go");
+            Assert.IsFalse(gyro.Report(mode, true), "second press switches off");
+            Assert.IsFalse(gyro.Report(mode, false));
+        }
+
+        [DataTestMethod]
+        [DataRow(GyroOutMode.Mouse)]
+        [DataRow(GyroOutMode.MouseJoystick)]
+        public void GyroToggleOfAnotherModeChangesNothing(GyroOutMode mode)
+        {
+            using var gyro = new GyroToggleFixture();
+            gyro.SetToggle(GyroOutMode.Controls, true);
+            Assert.IsTrue(gyro.Report(mode, true));
+            Assert.IsFalse(gyro.Report(mode, false),
+                "without its own Toggle the mode only runs while the trigger is held");
+        }
+
+        [TestMethod]
+        public void GyroToggleSurvivesTheControlsCheckADualShock3MakesFirst()
+        {
+            using var gyro = new GyroToggleFixture();
+            gyro.SetToggle(GyroOutMode.Controls, true);
+            gyro.SetToggle(GyroOutMode.Mouse, true);
+            // Only the Mouse trigger is pressed; Controls uses another button.
+            Global.GetGyroControlsInfo(Slot).triggers = "1";
+            var seen = new List<bool>();
+            foreach (bool pressed in new[] { false, true, true, false, false })
+            {
+                Assert.IsFalse(gyro.Report(GyroOutMode.Controls, pressed));
+                seen.Add(gyro.Report(GyroOutMode.Mouse, pressed));
+            }
+
+            CollectionAssert.AreEqual(new[] { false, true, true, true, true }, seen);
+        }
+
+        /// <summary>
+        /// A touchpad object for a controller that is not there, with every gyro
+        /// mode triggered by Cross.
+        /// </summary>
+        private sealed class GyroToggleFixture : IDisposable
+        {
+            private readonly Mouse mouse;
+            private readonly DS4State state = new DS4State();
+
+            public GyroToggleFixture()
+            {
+                Restore();
+                Global.GetGyroControlsInfo(Slot).triggers = "0";
+                Global.SATriggers[Slot] = "0";
+                Global.SAMousestickTriggers[Slot] = "0";
+                mouse = NewMouse(Slot);
+                typeof(Mouse).GetField("s", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .SetValue(mouse, state);
+            }
+
+            public void SetToggle(GyroOutMode mode, bool on)
+            {
+                switch (mode)
+                {
+                    case GyroOutMode.Controls: mouse.ToggleGyroControls = on; break;
+                    case GyroOutMode.Mouse: mouse.ToggleGyroMouse = on; break;
+                    default: mouse.ToggleGyroStick = on; break;
+                }
+            }
+
+            public bool Report(GyroOutMode mode, bool pressed)
+            {
+                state.Cross = pressed;
+                return mouse.IsGyroTriggerActive(mode);
+            }
+
+            private static void Restore()
+            {
+                Global.GetGyroControlsInfo(Slot).Reset();
+                Global.SATriggers[Slot] = "-1";
+                Global.SAMousestickTriggers[Slot] = "-1";
+                Global.GyroMouseToggle[Slot] = false;
+                Global.GyroMouseStickToggle[Slot] = false;
+            }
+
+            public void Dispose() => Restore();
+        }
+
+        internal static Mouse NewMouse(int slot)
+        {
+            var device = (DS4Device)RuntimeHelpers.GetUninitializedObject(typeof(DS4Device));
+            GC.SuppressFinalize(device);
+            return new Mouse(slot, device);
+        }
     }
 
     /// <summary>

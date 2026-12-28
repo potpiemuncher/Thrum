@@ -1,0 +1,272 @@
+/*
+Thrum
+Copyright (C) 2026  Thrum contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using DS4Windows;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace DS4WindowsTests
+{
+    /// <summary>
+    /// Pins the button, macro and special action fixes from the 0.9.0 beta 3
+    /// review by running the real mapping code with a recorded output.
+    /// </summary>
+    [TestClass]
+    public class Beta3MappingFixTests
+    {
+        private const ushort KeyA = 65;
+
+        [TestMethod]
+        public void HeldToggleIsNotSwitchedAgainByAnotherButtonOnTheSameKey()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            pad.BindKey(DS4Controls.Cross, KeyA, DS4KeyType.Toggle);
+            pad.BindKey(DS4Controls.Circle, KeyA, DS4KeyType.None);
+
+            pad.Hold(4, state => state.Cross = true);
+            pad.Hold(2);
+            CollectionAssert.AreEqual(new[] { "down 65" }, output.Kbm.Events);
+
+            pad.Hold(3, state => state.Cross = true);
+            pad.Hold(2);
+            CollectionAssert.AreEqual(new[] { "down 65", "up 65" }, output.Kbm.Events);
+        }
+
+        [TestMethod]
+        public void HeldToggleIsNotSwitchedAgainByAnotherController()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            using var other = new MappedPad(6);
+            pad.BindKey(DS4Controls.Cross, KeyA, DS4KeyType.Toggle);
+            other.BindKey(DS4Controls.Cross, KeyA, DS4KeyType.Toggle);
+
+            for (int i = 0; i < 4; i++)
+            {
+                pad.Hold(1, state => state.Cross = true);
+                other.Hold(1);
+            }
+
+            pad.Hold(2);
+            pad.Hold(1, state => state.Cross = true);
+            CollectionAssert.AreEqual(new[] { "down 65", "up 65" }, output.Kbm.Events);
+        }
+
+        [TestMethod]
+        public void EachToggledMouseButtonIsSwitchedByItself()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            pad.BindButton(DS4Controls.Cross, X360Controls.LeftMouse, DS4KeyType.Toggle);
+            pad.BindButton(DS4Controls.Circle, X360Controls.RightMouse, DS4KeyType.Toggle);
+
+            pad.Hold(2, state => state.Cross = true);
+            pad.Hold(2);
+            pad.Hold(2, state => state.Circle = true);
+            pad.Hold(2);
+            CollectionAssert.AreEqual(new[]
+            {
+                $"mouse {Global.outputKBMMapping.MOUSEEVENTF_LEFTDOWN}",
+                $"mouse {Global.outputKBMMapping.MOUSEEVENTF_RIGHTDOWN}",
+            }, output.Kbm.Events);
+        }
+
+        [TestMethod]
+        public void ReleasingAToggledMouseButtonLeavesTheOthersAlone()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            pad.BindButton(DS4Controls.Cross, X360Controls.LeftMouse, DS4KeyType.Toggle);
+            pad.Hold(2, state => state.Cross = true);
+            pad.Hold(2);
+
+            Mapping.ReleaseSyntheticState(pad.Slot);
+            CollectionAssert.AreEqual(new[]
+            {
+                $"mouse {Global.outputKBMMapping.MOUSEEVENTF_LEFTDOWN}",
+                $"mouse {Global.outputKBMMapping.MOUSEEVENTF_LEFTUP}",
+            }, output.Kbm.Events);
+
+            pad.Hold(1, state => state.Cross = true);
+            Assert.AreEqual($"mouse {Global.outputKBMMapping.MOUSEEVENTF_LEFTDOWN}",
+                output.Kbm.Events.Last(), "the next press switches it on again");
+        }
+
+        [TestMethod]
+        public void PlayOnceMacroIsNotReplayedByAnotherController()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            using var other = new MappedPad(6);
+            pad.BindMacro(DS4Controls.Triangle, KeyA, KeyA);
+            other.BindMacro(DS4Controls.Triangle, KeyA, KeyA);
+
+            for (int i = 0; i < 20; i++)
+            {
+                pad.Hold(1, state => state.Triangle = true);
+                Thread.Sleep(5);
+                other.Hold(1);
+            }
+
+            CollectionAssert.AreEqual(new[] { "down 65", "up 65" }, output.Kbm.Events);
+        }
+
+        [TestMethod]
+        public void MacroGamepadButtonStaysOnItsOwnController()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            using var other = new MappedPad(6);
+            const int crossCode = 261, waitOneSecond = 1300;
+            pad.BindMacro(DS4Controls.Triangle, crossCode, waitOneSecond, crossCode);
+
+            bool pressed = SpinWait.SpinUntil(() =>
+            {
+                pad.Hold(1, state => state.Triangle = true);
+                return pad.Mapped.Cross;
+            }, 900);
+            other.Hold(1);
+            bool leaked = other.Mapped.Cross;
+            pad.Hold(1);
+
+            Assert.IsTrue(pressed, "the macro presses Cross on its own controller");
+            Assert.IsFalse(leaked, "and on no other");
+            Assert.IsTrue(SpinWait.SpinUntil(() =>
+            {
+                pad.Hold(1);
+                return !pad.Mapped.Cross;
+            }, 5000), "the macro lets go again");
+        }
+
+        [TestMethod]
+        public void EveryButtonHasItsOwnMacroEntry()
+        {
+            int[] entries = Enum.GetValues<DS4Controls>().Select(Mapping.DS4ControltoInt).ToArray();
+            CollectionAssert.AllItemsAreUnique(entries);
+        }
+    }
+
+    /// <summary>
+    /// One controller slot with an empty profile, driven through the same calls
+    /// the input thread makes for each report.
+    /// </summary>
+    internal sealed class MappedPad : IDisposable
+    {
+        private readonly Mouse mouse;
+        private readonly List<SpecialAction> actions = new List<SpecialAction>();
+
+        public int Slot { get; }
+        public DS4State Mapped { get; private set; } = new DS4State();
+
+        public MappedPad(int slot)
+        {
+            Slot = slot;
+            Clear();
+            mouse = Beta3EngineFixTests.NewMouse(slot);
+        }
+
+        public void BindKey(DS4Controls control, ushort key, DS4KeyType keyType)
+        {
+            DS4ControlSettings setting = Global.GetDS4CSetting(Slot, control);
+            setting.actionType = DS4ControlSettings.ActionType.Key;
+            setting.action.actionKey = key;
+            setting.action.actionAlias = Global.outputKBMMapping.GetRealEventKey(key);
+            setting.keyType = keyType;
+        }
+
+        public void BindButton(DS4Controls control, X360Controls button, DS4KeyType keyType)
+        {
+            DS4ControlSettings setting = Global.GetDS4CSetting(Slot, control);
+            setting.actionType = DS4ControlSettings.ActionType.Button;
+            setting.action.actionBtn = button;
+            setting.keyType = keyType;
+        }
+
+        public void BindMacro(DS4Controls control, params int[] steps)
+        {
+            DS4ControlSettings setting = Global.GetDS4CSetting(Slot, control);
+            setting.actionType = DS4ControlSettings.ActionType.Macro;
+            setting.action.actionMacro = steps;
+        }
+
+        public void AddAction(SpecialAction action)
+        {
+            actions.Add(action);
+            Global.GetActions().Add(action);
+            BackingStore store = Global.store;
+            store.profileActions[Slot].Add(action.name);
+            store.profileActionDict[Slot][action.name] = action;
+            store.profileActionIndexDict[Slot][action.name] = Global.GetActions().Count - 1;
+            store.profileActionCount[Slot] = store.profileActions[Slot].Count;
+            while (Mapping.actionDone.Count < Global.GetActions().Count)
+            {
+                Mapping.actionDone.Add(new Mapping.ActionState());
+            }
+        }
+
+        /// <summary>
+        /// Sends <paramref name="reports"/> reports with the given buttons held.
+        /// </summary>
+        public void Hold(int reports, Action<DS4State> press = null)
+        {
+            for (int i = 0; i < reports; i++)
+            {
+                var state = new DS4State();
+                press?.Invoke(state);
+                Mapped = new DS4State();
+                Mapping.MapCustom(Slot, state, Mapped, new DS4StateExposed(state), mouse, null);
+                Mapping.Commit(Slot);
+            }
+        }
+
+        private void Clear()
+        {
+            Mapping.ReleaseSyntheticState(Slot);
+            Mapping.deviceState[Slot] = new Mapping.SyntheticState();
+            Mapping.untriggeraction[Slot] = null;
+            Mapping.untriggerindex[Slot] = -1;
+            foreach (DS4ControlSettings setting in Global.getDS4CSettings(Slot))
+            {
+                setting.Reset();
+            }
+
+            BackingStore store = Global.store;
+            store.profileActions[Slot].Clear();
+            store.profileActionDict[Slot].Clear();
+            store.profileActionIndexDict[Slot].Clear();
+            store.profileActionCount[Slot] = 0;
+        }
+
+        public void Dispose()
+        {
+            // A report with nothing pressed, so no "still held" flag is left over.
+            Hold(1);
+            Clear();
+            foreach (SpecialAction action in actions)
+            {
+                Global.GetActions().Remove(action);
+            }
+
+            Mapping.actionDone.Clear();
+        }
+    }
+}

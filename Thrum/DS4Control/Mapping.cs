@@ -741,9 +741,27 @@ namespace DS4Windows
         private static bool stickWheelDownDir = false;
 
         //mapcustom
-        public static bool[] pressedonce = new bool[2400], macrodone = new bool[DS4_CONTROL_MACRO_ARRAY_LEN];
-        static bool[] macroControl = new bool[26];
-        static uint macroCount = 0;
+        // Set while a press has already switched its Toggle binding. One per
+        // controller, button and normal/shift action. There used to be one per
+        // key, so any other button or controller bound to that key cleared it and
+        // the held button switched the key on and off with every report.
+        private static readonly bool[,,] togglePressed =
+            new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROL_MACRO_ARRAY_LEN, 2];
+        // Mouse buttons a Toggle binding has switched on: left, right, middle,
+        // 4th, 5th, then one entry for any other action.
+        private const int OTHER_CLICK_TOGGLE = 5;
+        private static readonly bool[,] clickToggledOn =
+            new bool[Global.MAX_DS4_CONTROLLER_COUNT, OTHER_CLICK_TOGGLE + 1];
+        // Set while a macro has already played for the current press.
+        private static readonly bool[,] macrodone =
+            new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROL_MACRO_ARRAY_LEN];
+        // Gamepad buttons held by a running macro, for that controller only.
+        static bool[][] macroControl = new bool[Global.MAX_DS4_CONTROLLER_COUNT][]
+        {
+            new bool[26], new bool[26], new bool[26], new bool[26],
+            new bool[26], new bool[26], new bool[26], new bool[26],
+        };
+        static int[] macroCount = new int[Global.MAX_DS4_CONTROLLER_COUNT];
         static Dictionary<string, Task>[] macroTaskQueue = new Dictionary<string, Task>[Global.MAX_DS4_CONTROLLER_COUNT] { new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>() };
 
         //actions
@@ -776,7 +794,7 @@ namespace DS4Windows
         /// to a direct value from DS4Controls
         /// </summary>
         private const int TOUCH_FINGER_SHIFT_TRIGGER = 26;
-        private const int DS4_CONTROL_MACRO_ARRAY_LEN = 52;
+        private const int DS4_CONTROL_MACRO_ARRAY_LEN = 56;
 
         // Button to index mapping used for macrodone array. Not even sure this
         // is needed. This was originally made to replace a switch test used in the DS4ControlToInt method.
@@ -835,6 +853,11 @@ namespace DS4Windows
             49, // DS4Controls.FnR
             50, // DS4Controls.BLP
             51, // DS4Controls.BRP
+            // These four shared entry 0.
+            52, // DS4Controls.LSOuter
+            53, // DS4Controls.RSOuter
+            54, // DS4Controls.TouchStarted
+            55, // DS4Controls.TouchEnded
         };
 
         // Special macros
@@ -1246,7 +1269,6 @@ namespace DS4Windows
 
                     mine.current = default;
                     mine.previous = default;
-                    pressedonce[entry.Key] = false;
                 }
 
                 if (keyshelddown != 0 && keys.Any(entry => entry.Key == keyshelddown))
@@ -1256,18 +1278,21 @@ namespace DS4Windows
                 }
 
                 SyntheticState.MouseClick myClicks = state.previousClicks;
-                bool clicksToggledOn = state.currentClicks.toggle ||
-                    state.previousClicks.toggle;
                 ReleaseClick(ref globalState.currentClicks.leftCount, myClicks.leftCount,
-                    clicksToggledOn, outputKBMMapping.MOUSEEVENTF_LEFTUP, 0);
+                    clickToggledOn[device, 0], outputKBMMapping.MOUSEEVENTF_LEFTUP, 0);
                 ReleaseClick(ref globalState.currentClicks.rightCount, myClicks.rightCount,
-                    clicksToggledOn, outputKBMMapping.MOUSEEVENTF_RIGHTUP, 0);
+                    clickToggledOn[device, 1], outputKBMMapping.MOUSEEVENTF_RIGHTUP, 0);
                 ReleaseClick(ref globalState.currentClicks.middleCount, myClicks.middleCount,
-                    clicksToggledOn, outputKBMMapping.MOUSEEVENTF_MIDDLEUP, 0);
+                    clickToggledOn[device, 2], outputKBMMapping.MOUSEEVENTF_MIDDLEUP, 0);
                 ReleaseClick(ref globalState.currentClicks.fourthCount, myClicks.fourthCount,
-                    clicksToggledOn, outputKBMMapping.MOUSEEVENTF_XBUTTONUP, 1);
+                    clickToggledOn[device, 3], outputKBMMapping.MOUSEEVENTF_XBUTTONUP, 1);
                 ReleaseClick(ref globalState.currentClicks.fifthCount, myClicks.fifthCount,
-                    clicksToggledOn, outputKBMMapping.MOUSEEVENTF_XBUTTONUP, 2);
+                    clickToggledOn[device, 4], outputKBMMapping.MOUSEEVENTF_XBUTTONUP, 2);
+                for (int i = 0; i <= OTHER_CLICK_TOGGLE; i++)
+                {
+                    clickToggledOn[device, i] = false;
+                }
+
                 globalState.currentClicks.wUpCount = Math.Max(0,
                     globalState.currentClicks.wUpCount - myClicks.wUpCount);
                 globalState.currentClicks.wDownCount = Math.Max(0,
@@ -1307,7 +1332,9 @@ namespace DS4Windows
             {
                 if (extraButton == 0)
                 {
-                    outputKBMHandler.PerformMouseButtonEvent(upEvent);
+                    // Not PerformMouseButtonEvent: FakerInput flips the button
+                    // there, so an "up" for a button that is not down presses it.
+                    outputKBMHandler.PerformMouseButtonRelease(upEvent);
                 }
                 else
                 {
@@ -1349,7 +1376,7 @@ namespace DS4Windows
         public static int DS4ControltoInt(DS4Controls ctrl)
         {
             int result = 0;
-            if (ctrl >= DS4Controls.None && ctrl <= DS4Controls.SideR)
+            if (ctrl >= DS4Controls.None && ctrl <= DS4Controls.TouchEnded)
             {
                 result = ds4ControlMapping[(int)ctrl];
             }
@@ -3039,8 +3066,9 @@ namespace DS4Windows
 
             outputfieldMapping.PopulateState(MappedState);
 
-            if (macroCount > 0)
+            if (macroCount[device] > 0)
             {
+                bool[] macroControl = Mapping.macroControl[device];
                 if (macroControl[00]) MappedState.Cross = true;
                 if (macroControl[01]) MappedState.Circle = true;
                 if (macroControl[02]) MappedState.Square = true;
@@ -3729,6 +3757,7 @@ namespace DS4Windows
             ControlActionData action = null;
             DS4ControlSettings.ActionType actionType = 0;
             DS4KeyType keyType = DS4KeyType.None;
+            int shiftIndex = 0;
             DS4Controls usingExtra = DS4Controls.None;
             if (dcs.shiftActionType != DS4ControlSettings.ActionType.Default && ShiftTrigger(dcs.shiftTrigger, device, cState, eState, tp, fieldMapping))
             {
@@ -3736,6 +3765,7 @@ namespace DS4Windows
                 actionType = dcs.shiftActionType;
                 actionAlias = dcs.shiftAction.actionAlias;
                 keyType = dcs.shiftKeyType;
+                shiftIndex = 1;
             }
             else if (dcs.actionType != DS4ControlSettings.ActionType.Default)
             {
@@ -3885,11 +3915,11 @@ namespace DS4Windows
                     bool active = GetBoolMapping(device, dcs.control, cState, eState, tp, fieldMapping);
                     if (active)
                     {
-                        PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, dcs.control, keyType);
+                        PlayMacro(device, macroControl[device], string.Empty, null, action.actionMacro, dcs.control, keyType);
                     }
                     else
                     {
-                        EndMacro(device, macroControl, action.actionMacro, dcs.control);
+                        EndMacro(device, macroControl[device], action.actionMacro, dcs.control);
                     }
 
                     // erase default mappings for things that are remapped
@@ -3898,6 +3928,7 @@ namespace DS4Windows
                 else if (actionType == DS4ControlSettings.ActionType.Key)
                 {
                     ushort value = Convert.ToUInt16(action.actionKey);
+                    ref bool pressedOnce = ref togglePressed[device, DS4ControltoInt(dcs.control), shiftIndex];
                     if (GetBoolActionMapping(device, dcs.control, cState, eState, tp, fieldMapping))
                     {
                         SyntheticState.KeyPresses kp;
@@ -3914,17 +3945,17 @@ namespace DS4Windows
 
                         if (keyType.HasFlag(DS4KeyType.Toggle))
                         {
-                            if (!pressedonce[value])
+                            if (!pressedOnce)
                             {
                                 kp.current.toggle = !kp.current.toggle;
-                                pressedonce[value] = true;
+                                pressedOnce = true;
                             }
                             kp.current.toggleCount++;
                         }
                         kp.current.repeatCount++;
                     }
                     else
-                        pressedonce[value] = false;
+                        pressedOnce = false;
 
                     // erase default mappings for things that are remapped
                     ResetToDefaultValue(dcs.control, MappedState, outputfieldMapping);
@@ -4152,18 +4183,25 @@ namespace DS4Windows
 
                     if (keyType.HasFlag(DS4KeyType.Toggle))
                     {
+                        ref bool pressedOnce = ref togglePressed[device, DS4ControltoInt(dcs.control), shiftIndex];
                         if (GetBoolActionMapping(device, dcs.control, cState, eState, tp, fieldMapping))
                         {
-                            if (!pressedonce[keyvalue])
+                            if (!pressedOnce)
                             {
-                                deviceState.currentClicks.toggle = !deviceState.currentClicks.toggle;
-                                pressedonce[keyvalue] = true;
+                                // Each mouse button is on or off by itself. They
+                                // shared one flag, so with left switched on, a
+                                // press for right only switched the flag off.
+                                ref bool switchedOn = ref clickToggledOn[device,
+                                    keyvalue == 0 ? OTHER_CLICK_TOGGLE : keyvalue - 256];
+                                switchedOn = !switchedOn;
+                                deviceState.currentClicks.toggle = switchedOn;
+                                pressedOnce = true;
                             }
                             deviceState.currentClicks.toggleCount++;
                         }
                         else
                         {
-                            pressedonce[keyvalue] = false;
+                            pressedOnce = false;
                         }
                     }
 
@@ -4532,12 +4570,12 @@ namespace DS4Windows
                                         }
                                         */
 
-                                        PlayMacro(device, macroControl, String.Empty, action.macro, null, DS4Controls.None, keyType, action, actionDone[index]);
+                                        PlayMacro(device, macroControl[device], String.Empty, action.macro, null, DS4Controls.None, keyType, action, actionDone[index]);
                                     }
                                     else
                                     {
                                         if (!action.keyType.HasFlag(DS4KeyType.RepeatMacro))
-                                            EndMacro(device, macroControl, action.macro, DS4Controls.None);
+                                            EndMacro(device, macroControl[device], action.macro, DS4Controls.None);
                                     }
                                 }
                                 else
@@ -4557,7 +4595,7 @@ namespace DS4Windows
                                             }
                                             */
 
-                                            PlayMacro(device, macroControl, String.Empty, action.macro, null, DS4Controls.None, keyType, action, null);
+                                            PlayMacro(device, macroControl[device], String.Empty, action.macro, null, DS4Controls.None, keyType, action, null);
                                         }
                                     }
                                     else
@@ -4840,7 +4878,7 @@ namespace DS4Windows
                                     if ((DateTime.UtcNow - action.TimeofEnd) > TimeSpan.FromMilliseconds(150) + TimeSpan.FromMilliseconds(Global.DebouncingMs[device]))
                                     {
                                         if (macro != "")
-                                            PlayMacro(device, macroControl, macro, null, null, DS4Controls.None, DS4KeyType.None);
+                                            PlayMacro(device, macroControl[device], macro, null, null, DS4Controls.None, DS4KeyType.None);
 
                                         tappedOnce = false;
                                         action.tappedOnce = false;
@@ -4866,7 +4904,7 @@ namespace DS4Windows
                                     }
 
                                     if (macro != "")
-                                        PlayMacro(device, macroControl, macro, null, null, DS4Controls.None, DS4KeyType.None);
+                                        PlayMacro(device, macroControl[device], macro, null, null, DS4Controls.None, DS4KeyType.None);
 
                                     firstTouch = false;
                                     action.firstTouch = false;
@@ -4890,7 +4928,7 @@ namespace DS4Windows
                                     }
 
                                     if (macro != "")
-                                        PlayMacro(device, macroControl, macro, null, null, DS4Controls.None, DS4KeyType.None);
+                                        PlayMacro(device, macroControl[device], macro, null, null, DS4Controls.None, DS4KeyType.None);
 
                                     secondtouchbegin = false;
                                     action.secondtouchbegin = false;
@@ -5037,14 +5075,14 @@ namespace DS4Windows
             {
                 // Run special action macros in synchronized order (ie. FirstIn-FirstOut). The trigger control name string is the execution queue identifier (ie. each unique trigger combination has an own synchronization queue).
                 if (!macroTaskQueue[device].TryGetValue(action.controls, out Task prevTask))
-                    macroTaskQueue[device].Add(action.controls, (Task.Factory.StartNew(() => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState))));
+                    macroTaskQueue[device].Add(action.controls, (Task.Factory.StartNew(() => PlayMacroTask(device, macrocontrol, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState))));
                 else
-                    macroTaskQueue[device][action.controls] = prevTask.ContinueWith((x) => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState));
+                    macroTaskQueue[device][action.controls] = prevTask.ContinueWith((x) => PlayMacroTask(device, macrocontrol, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState));
             }
             else
                 // Run macro as "fire and forget" background task. No need to wait for completion of any of the other macros. 
                 // If the same trigger macro is re-launched while previous macro is still running then the order of parallel macros is not guaranteed.
-                Task.Factory.StartNew(() => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState));
+                Task.Factory.StartNew(() => PlayMacroTask(device, macrocontrol, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState));
         }
 
         // Play through a macro. The macro steps are defined either as string, List or Array object (always only one of those parameters is set to a valid value)
@@ -5078,15 +5116,15 @@ namespace DS4Windows
 
                 AltTabSwapping(wait, device);
                 if (control != DS4Controls.None)
-                    macrodone[DS4ControltoInt(control)] = true;
+                    macrodone[device, DS4ControltoInt(control)] = true;
             }
-            else if (control == DS4Controls.None || !macrodone[DS4ControltoInt(control)])
+            else if (control == DS4Controls.None || !macrodone[device, DS4ControltoInt(control)])
             {
                 int macroCodeValue;
                 bool[] keydown = new bool[512];
 
                 if (control != DS4Controls.None)
-                    macrodone[DS4ControltoInt(control)] = true;
+                    macrodone[device, DS4ControltoInt(control)] = true;
 
                 // Play macro codes and simulate key down/up events (note! The same key may go through several up and down events during the same macro).
                 // If the return value is TRUE then this method should do a asynchronized delay (the usual Thread.Sleep doesnt work here because it would block the main gamepad reading thread).
@@ -5131,7 +5169,7 @@ namespace DS4Windows
                 {
                     Task.Delay(50).Wait();
                     if (control != DS4Controls.None)
-                        macrodone[DS4ControltoInt(control)] = false;
+                        macrodone[device, DS4ControltoInt(control)] = false;
                 }
             }
 
@@ -5148,13 +5186,13 @@ namespace DS4Windows
                 // Gamepad button up or down macro event. macroCodeValue index value is the button identifier (codeValue-261 = idx in 0..24 range)
                 if (!keydown[macroCodeValue])
                 {
-                    macroControl[macroCodeValue - 261] = keydown[macroCodeValue] = true;
-                    macroCount++;
+                    macrocontrol[macroCodeValue - 261] = keydown[macroCodeValue] = true;
+                    Interlocked.Increment(ref macroCount[device]);
                 }
                 else
                 {
-                    macroControl[macroCodeValue - 261] = keydown[macroCodeValue] = false;
-                    if (macroCount > 0) macroCount--;
+                    macrocontrol[macroCodeValue - 261] = keydown[macroCodeValue] = false;
+                    Interlocked.Decrement(ref macroCount[device]);
                 }
             }
             else if (macroCodeValue < 300)
@@ -5249,7 +5287,7 @@ namespace DS4Windows
                 AltTabSwappingRelease();
 
             if (control != DS4Controls.None)
-                macrodone[DS4ControltoInt(control)] = false;
+                macrodone[device, DS4ControltoInt(control)] = false;
         }
 
         private static void EndMacro(int device, bool[] macrocontrol, List<int> macro, DS4Controls control)
@@ -5258,7 +5296,7 @@ namespace DS4Windows
                 AltTabSwappingRelease();
 
             if (control != DS4Controls.None)
-                macrodone[DS4ControltoInt(control)] = false;
+                macrodone[device, DS4ControltoInt(control)] = false;
         }
 
         private static void EndMacro(int device, bool[] macrocontrol, int[] macro, DS4Controls control)
@@ -5267,7 +5305,7 @@ namespace DS4Windows
                 AltTabSwappingRelease();
 
             if (control != DS4Controls.None)
-                macrodone[DS4ControltoInt(control)] = false;
+                macrodone[device, DS4ControltoInt(control)] = false;
         }
 
         private static void AltTabSwapping(int wait, int device)

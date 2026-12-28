@@ -345,22 +345,36 @@ namespace DS4WindowsTests
 
     internal sealed class RecordingKbm : VirtualKBMBase
     {
-        public List<string> Events { get; } = new List<string>();
+        // Macros play on their own thread.
+        private readonly List<string> events = new List<string>();
+        public string[] Events
+        {
+            get { lock (events) { return events.ToArray(); } }
+        }
+
         public int MovedX;
         public double AbsoluteY = -1.0;
+
+        private void Add(string entry)
+        {
+            lock (events)
+            {
+                events.Add(entry);
+            }
+        }
 
         public override bool Connect() => true;
         public override bool Disconnect() => true;
         public override void MoveRelativeMouse(int x, int y) => MovedX += x;
         public override void MoveAbsoluteMouse(double x, double y) => AbsoluteY = y;
         public override void PerformMouseWheelEvent(int vertical, int horizontal) { }
-        public override void PerformMouseButtonEvent(uint button) => Events.Add($"mouse {button}");
-        public override void PerformMouseButtonPress(uint button) => Events.Add($"mouse {button}");
-        public override void PerformMouseButtonRelease(uint button) => Events.Add($"mouse {button}");
-        public override void PerformKeyPress(uint key) => Events.Add($"down {key}");
-        public override void PerformKeyPressAlt(uint key) => Events.Add($"down {key}");
-        public override void PerformKeyRelease(uint key) => Events.Add($"up {key}");
-        public override void PerformKeyReleaseAlt(uint key) => Events.Add($"up {key}");
+        public override void PerformMouseButtonEvent(uint button) => Add($"mouse {button}");
+        public override void PerformMouseButtonPress(uint button) => Add($"mouse {button}");
+        public override void PerformMouseButtonRelease(uint button) => Add($"mouse {button}");
+        public override void PerformKeyPress(uint key) => Add($"down {key}");
+        public override void PerformKeyPressAlt(uint key) => Add($"down {key}");
+        public override void PerformKeyRelease(uint key) => Add($"up {key}");
+        public override void PerformKeyReleaseAlt(uint key) => Add($"up {key}");
         public override string GetDisplayName() => "test";
         public override string GetIdentifier() => "test";
         public override string GetFullDisplayName() => "test";

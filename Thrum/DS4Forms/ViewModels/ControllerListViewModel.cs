@@ -522,6 +522,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             device.MacAddressChanged += (sender, e) => IdTextChanged?.Invoke(this, e);
             this.devIndex = devIndex;
             this.selectedProfile = profile;
+            ProfileLoader = LoadAssignedProfile;
             profileListHolder = collection;
             if (!string.IsNullOrEmpty(selectedProfile))
             {
@@ -537,19 +538,75 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             useCustomColor = Global.LightbarSettingsInfo[devIndex].ds4winSettings.useCustomLed;
         }
 
-        public void ChangeSelectedProfile()
+        /// <summary>
+        /// Raised before another profile takes this controller over, while the
+        /// current one is still active, so waiting quick edits are saved to the
+        /// profile they were made in.
+        /// </summary>
+        public event EventHandler ProfileSwitching;
+
+        /// <summary>Raised once another profile is running.</summary>
+        public event EventHandler ProfileSwitched;
+
+        /// <summary>
+        /// Loads this controller's assigned profile. Tests replace it: they have
+        /// no controller to load a profile into.
+        /// </summary>
+        internal Action ProfileLoader { get; set; }
+
+        private ProfileEntity FindProfile(string profileName) =>
+            profileListHolder.ProfileListCol.FirstOrDefault(x =>
+                string.Equals(x.Name, profileName, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// The ComboBox on the Controllers page calls this for every selection
+        /// change. The box also changes when it is first built and when it
+        /// follows a switch made elsewhere; neither is a choice, and neither may
+        /// load the profile again or end an auto profile.
+        /// </summary>
+        public bool SwitchToSelectedIndex()
         {
-            if (IsSynchronizingRuntimeProfile || selectedIndex == -1)
+            if (selectedIndex < 0 || selectedIndex >= ProfileListCol.Count ||
+                ProfileListCol[selectedIndex].Name == Global.ProfilePath[devIndex])
             {
-                return;
+                return false;
             }
+
+            return SwitchProfile(ProfileListCol[selectedIndex].Name);
+        }
+
+        /// <summary>
+        /// The one way a person changes this controller's profile: the tray, a
+        /// touchpad swipe, the command line, Overview and Controllers all come
+        /// here. The tray, swipe and command line used to set an index and leave
+        /// the load to a ComboBox on the Controllers page, which does not exist
+        /// until that page has been opened, so nothing happened.
+        /// </summary>
+        /// <returns>True when the profile was loaded. False when it does not
+        /// exist or is already the one running.</returns>
+        public bool SwitchProfile(string profileName)
+        {
+            ProfileEntity target = FindProfile(profileName);
+            if (target == null || IsSynchronizingRuntimeProfile)
+            {
+                return false;
+            }
+
+            Global.ActiveProfileName(devIndex, out bool temporaryProfile);
+            if (!temporaryProfile && target.Name == Global.ProfilePath[devIndex] &&
+                target.Name == SelectedProfile)
+            {
+                return false;
+            }
+
+            ProfileSwitching?.Invoke(this, EventArgs.Empty);
 
             if (this.selectedEntity != null)
             {
                 HookEvents(false);
             }
 
-            string prof = Global.ProfilePath[devIndex] = ProfileListCol[selectedIndex].Name;
+            string prof = Global.ProfilePath[devIndex] = target.Name;
             if (LinkedProfile)
             {
                 Global.changeLinkedProfile(device.getMacAddress(), Global.ProfilePath[devIndex]);
@@ -561,6 +618,25 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             }
 
             //Global.Save();
+            ProfileLoader();
+
+            string prolog = string.Format(Properties.Resources.UsingProfile, (devIndex + 1).ToString(), prof, $"{device.Battery}");
+            DS4Windows.AppLogger.LogToGui(prolog, false);
+
+            this.selectedEntity = target;
+            HookEvents(true);
+            SelectedProfile = prof;
+            // The profile boxes on Overview and Controllers follow this. Their
+            // selection events find the profile already assigned and stop.
+            SelectedIndex = profileListHolder.ProfileListCol.IndexOf(target);
+
+            LightColorChanged?.Invoke(this, EventArgs.Empty);
+            ProfileSwitched?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+
+        private void LoadAssignedProfile()
+        {
             // Run profile loading in Task. Need to still wait for Task to finish
             Task.Run(() =>
             {
@@ -573,28 +649,18 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                 }
 
             }).Wait();
-
-            string prolog = string.Format(Properties.Resources.UsingProfile, (devIndex + 1).ToString(), prof, $"{device.Battery}");
-            DS4Windows.AppLogger.LogToGui(prolog, false);
-
-            SelectedProfile = prof;
-            this.selectedEntity = profileListHolder.ProfileListCol.SingleOrDefault(x => x.Name == prof);
-            if (this.selectedEntity != null)
-            {
-                selectedIndex = profileListHolder.ProfileListCol.IndexOf(this.selectedEntity);
-                HookEvents(true);
-            }
-
-            LightColorChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public bool SynchronizeRuntimeProfile()
         {
             string runtimeProfile = Global.ProfilePath[devIndex] ?? string.Empty;
+            // The index is checked too: adding or removing a profile moves the
+            // others, and only a ComboBox that has been built corrects for that.
             if (SelectedProfile == runtimeProfile &&
                 ((string.IsNullOrEmpty(runtimeProfile) &&
                     selectedEntity == null && selectedIndex == -1) ||
-                 selectedEntity?.Name == runtimeProfile))
+                 (selectedEntity?.Name == runtimeProfile &&
+                    selectedIndex == profileListHolder.ProfileListCol.IndexOf(selectedEntity))))
             {
                 return false;
             }
@@ -668,11 +734,17 @@ namespace DS4WinWPF.DS4Forms.ViewModels
 
         private void SelectedEntity_ProfileDeleted(object sender, EventArgs e)
         {
-            HookEvents(false);
-            ProfileEntity entity = profileListHolder.ProfileListCol.FirstOrDefault();
+            // The list still holds the deleted profile at this point, so the
+            // first entry could be the one that just went away.
+            ProfileEntity entity = profileListHolder.ProfileListCol
+                .FirstOrDefault(x => !ReferenceEquals(x, sender));
             if (entity != null)
             {
-                SelectedIndex = profileListHolder.ProfileListCol.IndexOf(entity);
+                SwitchProfile(entity.Name);
+            }
+            else
+            {
+                Detach();
             }
         }
 
@@ -714,7 +786,10 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                 else
                 {
                     Global.removeLinkedProfile(device.getMacAddress());
-                    Global.ProfilePath[devIndex] = Global.OlderProfilePath[devIndex];
+                    // The profile used before the link comes back. Only its name
+                    // used to, with the linked profile's settings still running,
+                    // and the next quick edit saved those over it.
+                    SwitchProfile(Global.OlderProfilePath[devIndex]);
                 }
 
                 Global.SaveLinkedProfiles();
@@ -766,15 +841,6 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         {
             Global.LightbarSettingsInfo[devIndex].ds4winSettings.m_CustomLed = new DS4Color() { red = color.R, green = color.G, blue = color.B };
             LightColorChanged?.Invoke(this, EventArgs.Empty);
-        }
-
-        public void ChangeSelectedProfile(string loadprofile)
-        {
-            ProfileEntity temp = profileListHolder.ProfileListCol.SingleOrDefault(x => x.Name == loadprofile);
-            if (temp != null)
-            {
-                SelectedIndex = profileListHolder.ProfileListCol.IndexOf(temp);
-            }
         }
 
         public void RequestDisconnect()

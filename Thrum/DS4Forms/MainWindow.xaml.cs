@@ -358,13 +358,17 @@ namespace DS4WinWPF.DS4Forms
         private void TrayIconVM_ProfileSelected(TrayIconViewModel sender,
             ControllerHolder item, string profile)
         {
-            int idx = item.Index;
-            CompositeDeviceModel devitem = conLvViewModel.ControllerDict[idx];
-            if (devitem != null)
-            {
-                devitem.ChangeSelectedProfile(profile);
-            }
+            FindController(item.Index)?.SwitchProfile(profile);
         }
+
+        /// <summary>
+        /// The controller in a slot, or null. Several places used the slot number
+        /// as a position in the controller list, which is another controller as
+        /// soon as a lower slot is empty.
+        /// </summary>
+        private CompositeDeviceModel FindController(int slot) =>
+            conLvViewModel.SnapshotControllers()
+                .FirstOrDefault(controller => controller.DevIndex == slot);
 
         private void ShowNotification(object sender, DS4Windows.DebugEventArgs e)
         {
@@ -687,7 +691,7 @@ Suspend support not enabled.", true);
                         //int ind = i;
                         Dispatcher.BeginInvoke((Action)(() =>
                         {
-                            item.SelectedIndex = ComputeSwipeProfileIndex(item, forward: false);
+                            SwipeToProfile(item, forward: false);
                         }));
                     }
                     else if (slide == "right")
@@ -695,7 +699,7 @@ Suspend support not enabled.", true);
                         //int ind = i;
                         Dispatcher.BeginInvoke((Action)(() =>
                         {
-                            item.SelectedIndex = ComputeSwipeProfileIndex(item, forward: true);
+                            SwipeToProfile(item, forward: true);
                         }));
                     }
 
@@ -709,6 +713,15 @@ Suspend support not enabled.", true);
                         }));
                     }
                 }
+            }
+        }
+
+        private void SwipeToProfile(CompositeDeviceModel item, bool forward)
+        {
+            int index = ComputeSwipeProfileIndex(item, forward);
+            if (index >= 0 && index < item.ProfileListCol.Count)
+            {
+                item.SwitchProfile(item.ProfileListCol[index].Name);
             }
         }
 
@@ -963,6 +976,21 @@ Suspend support not enabled.", true);
             item.AddLightContextItems();
             item.Device.SyncChange += DS4Device_SyncChange;
             item.RequestColorPicker += Item_RequestColorPicker;
+            item.ProfileSwitching += Item_ProfileSwitching;
+            item.ProfileSwitched += Item_ProfileSwitched;
+        }
+
+        private void Item_ProfileSwitching(object sender, EventArgs e)
+        {
+            // Quick edits still waiting for the save timer belong to the profile
+            // that is about to be replaced.
+            FlushOverviewQuickSettings((sender as CompositeDeviceModel).DevIndex, false);
+        }
+
+        private void Item_ProfileSwitched(object sender, EventArgs e)
+        {
+            mainWinVM.RefreshRuntimeState(App.rootHub);
+            trayIconVM.PopulateContextMenu();
         }
 
         private void Item_RequestColorPicker(CompositeDeviceModel sender)
@@ -1346,11 +1374,7 @@ Suspend support not enabled.", true);
                 return;
             }
 
-            controller.SelectedIndex = e.SelectedIndex;
-            FlushOverviewQuickSettings(controller.DevIndex, false);
-            controller.ChangeSelectedProfile();
-            mainWinVM.RefreshRuntimeState(App.rootHub);
-            trayIconVM.PopulateContextMenu();
+            controller.SwitchProfile(controller.ProfileListCol[e.SelectedIndex].Name);
         }
 
         private void ControllerOverview_ControllerDetailsRequested(object sender, EventArgs e)
@@ -1565,18 +1589,7 @@ Suspend support not enabled.", true);
         {
             ComboBox box = sender as ComboBox;
             int idx = Convert.ToInt32(box.Tag);
-            if (idx > -1 && conLvViewModel.ControllerDict.ContainsKey(idx))
-            {
-                FlushOverviewQuickSettings(idx, false);
-                CompositeDeviceModel item = conLvViewModel.ControllerDict[idx];
-                if (!item.IsSynchronizingRuntimeProfile &&
-                    item.SelectedIndex > -1)
-                {
-                    item.ChangeSelectedProfile();
-                    mainWinVM.RefreshRuntimeState(App.rootHub);
-                    trayIconVM.PopulateContextMenu();
-                }
-            }
+            FindController(idx)?.SwitchToSelectedIndex();
         }
 
         private void CustomColorPick_SelectedColorChanged(object sender, RoutedPropertyChangedEventArgs<Color?> e)
@@ -1776,7 +1789,7 @@ Suspend support not enabled.", true);
                                         byte.TryParse(strData[3], out byte green);
                                         byte.TryParse(strData[4], out byte blue);
 
-                                        conLvViewModel.ControllerCol[tdevice].UpdateCustomLightColor(Color.FromRgb(red, green, blue));
+                                        FindController(tdevice)?.UpdateCustomLightColor(Color.FromRgb(red, green, blue));
                                     }
 
                                 }
@@ -1788,40 +1801,35 @@ Suspend support not enabled.", true);
                                     if (tdevice >= 0 && tdevice < ControlService.MAX_DS4_CONTROLLER_COUNT &&
                                             File.Exists(Global.appdatapath + "\\Profiles\\" + strData[2] + ".xml"))
                                     {
+                                        CompositeDeviceModel controller = FindController(tdevice);
                                         if (strData[0] == "loadprofile")
                                         {
-                                            int idx = profileListHolder.ProfileListCol.Select((item, index) => new { item, index }).
-                                                    Where(x => x.item.Name == strData[2]).Select(x => x.index).DefaultIfEmpty(-1).First();
-
-                                            if (idx >= 0 && tdevice < conLvViewModel.ControllerCol.Count)
+                                            if (controller != null)
                                             {
-                                                conLvViewModel.ControllerCol[tdevice].ChangeSelectedProfile(strData[2]);
+                                                // Logs the switch itself
+                                                controller.SwitchProfile(strData[2]);
                                             }
                                             else
                                             {
-                                                // Preset profile name for later loading
-                                                Global.ProfilePath[tdevice] = strData[2];
+                                                // Preset profile name for later loading. A connecting
+                                                // controller starts from OlderProfilePath, so the name
+                                                // set only in ProfilePath was never used.
+                                                Global.ProfilePath[tdevice] =
+                                                    Global.OlderProfilePath[tdevice] = strData[2];
                                                 //Global.LoadProfile(tdevice, true, Program.rootHub);
                                             }
                                         }
-                                        else
+                                        else if (controller != null)
                                         {
+                                            DS4Device device = controller.Device;
                                             Task.Run(() =>
                                             {
-                                                DS4Device device = conLvViewModel.ControllerCol[tdevice].Device;
-                                                if (device != null)
+                                                device.RunWithReportingPaused(() =>
                                                 {
-                                                    device.RunWithReportingPaused(() =>
-                                                    {
-                                                        Global.LoadTempProfile(tdevice, strData[2], true, Program.rootHub);
-                                                    });
-                                                }
+                                                    Global.LoadTempProfile(tdevice, strData[2], true, Program.rootHub);
+                                                });
                                             }).Wait();
-                                        }
 
-                                        DS4Device device = conLvViewModel.ControllerCol[tdevice].Device;
-                                        if (device != null)
-                                        {
                                             string prolog = string.Format(Properties.Resources.UsingProfile, (tdevice + 1).ToString(), strData[2], $"{device.Battery}");
                                             Program.rootHub.LogDebug(prolog);
                                         }
@@ -2142,8 +2150,8 @@ Suspend support not enabled.", true);
         {
             Control temp = sender as Control;
             int idx = Convert.ToInt32(temp.Tag);
-            controllerLV.SelectedIndex = idx;
-            CompositeDeviceModel item = conLvViewModel.CurrentItem;
+            CompositeDeviceModel item = FindController(idx);
+            controllerLV.SelectedItem = item;
 
             if (item != null && item.SelectedIndex != -1)
             {
@@ -2156,7 +2164,7 @@ Suspend support not enabled.", true);
         {
             Control temp = sender as Control;
             int idx = Convert.ToInt32(temp.Tag);
-            controllerLV.SelectedIndex = idx;
+            controllerLV.SelectedItem = FindController(idx);
             ShowProfileEditor(idx, null);
             //controllerLV.Focus();
         }
@@ -3521,11 +3529,7 @@ Suspend support not enabled.", true);
         private void Editor_CreatedProfile(ProfileEditor sender, string profile)
         {
             profileListHolder.AddProfileSort(profile);
-            int devnum = sender.DeviceNum;
-            if (devnum >= 0 && devnum+1 <= conLvViewModel.ControllerCol.Count)
-            {
-                conLvViewModel.ControllerCol[devnum].ChangeSelectedProfile(profile);
-            }
+            FindController(sender.DeviceNum)?.SwitchProfile(profile);
         }
 
         private void NotifyIcon_TrayMouseDoubleClick(object sender, RoutedEventArgs e)

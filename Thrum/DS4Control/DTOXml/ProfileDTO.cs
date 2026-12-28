@@ -2097,6 +2097,13 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         }
                     }
                 }
+
+                // Shift extras do nothing without the button that shifts them.
+                if (hasExtrasValue && dcs.shiftTrigger > 0)
+                {
+                    shiftExtrasSerializer.CustomMapExtras.TryAdd(dcs.control, dcs.shiftExtras);
+                    shiftExtrasSerializer.ShiftTriggers.TryAdd(dcs.control, dcs.shiftTrigger);
+                }
             }
 
             if (buttonSerializer.CustomMapButtons.Count > 0)
@@ -2769,7 +2776,16 @@ namespace DS4WinWPF.DS4Control.DTOXml
                     foreach (KeyValuePair<DS4Controls, string> pair in ShiftControl.Extras.CustomMapExtras)
                     {
                         destination.UpdateDS4CExtra(deviceIndex,
-                            pair.Key.ToString(), false, pair.Value);
+                            pair.Key.ToString(), true, pair.Value);
+
+                        // A shift layer that only has extras has no action to
+                        // bring the shift button along.
+                        DS4ControlSettings dcs = destination.GetDS4CSetting(deviceIndex, pair.Key);
+                        if (dcs != null && dcs.shiftTrigger == 0 &&
+                            ShiftControl.Extras.ShiftTriggers.TryGetValue(pair.Key, out int shiftT))
+                        {
+                            dcs.shiftTrigger = shiftT;
+                        }
                     }
                 }
 
@@ -2803,12 +2819,12 @@ namespace DS4WinWPF.DS4Control.DTOXml
 
                 if (!string.IsNullOrEmpty(GreenColorString))
                 {
-                    byte.TryParse(RedColorString, out _ledColor.green);
+                    byte.TryParse(GreenColorString, out _ledColor.green);
                 }
 
                 if (!string.IsNullOrEmpty(BlueColorString))
                 {
-                    byte.TryParse(RedColorString, out _ledColor.blue);
+                    byte.TryParse(BlueColorString, out _ledColor.blue);
                 }
             }
 
@@ -3832,12 +3848,14 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         if (item.Attributes["Trigger"] != null)
                         {
                             int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                            shiftTriggers.TryAdd(currentControl, shiftT);
+                            shiftTriggers[currentControl] = shiftT;
                         }
 
                         //UpdateDS4CSetting(device, item.Name, false, getX360ControlsByName(item.InnerText), "", DS4KeyType.None, 0);
-                        customMapButtons.Add(Global.getDS4ControlsByName(item.Name),
-                            Global.getX360ControlsByName(item.InnerText));
+                        // The last entry wins when a hand-edited file names a
+                        // control twice. Add threw and the profile was refused.
+                        customMapButtons[Global.getDS4ControlsByName(item.Name)] =
+                            Global.getX360ControlsByName(item.InnerText);
                     }
                 }
             }
@@ -3889,11 +3907,11 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         if (item.Attributes["Trigger"] != null)
                         {
                             int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                            shiftTriggers.TryAdd(currentControl, shiftT);
+                            shiftTriggers[currentControl] = shiftT;
                         }
 
                         //UpdateDS4CSetting(device, item.Name, false, wvk, "", DS4KeyType.None, 0);
-                        customMapKeys.Add(Global.getDS4ControlsByName(item.Name), wvk);
+                        customMapKeys[Global.getDS4ControlsByName(item.Name)] = wvk;
                     }
                 }
             }
@@ -3944,10 +3962,10 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         if (item.Attributes["Trigger"] != null)
                         {
                             int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                            shiftTriggers.TryAdd(currentControl, shiftT);
+                            shiftTriggers[currentControl] = shiftT;
                         }
 
-                        customMapMacros.Add(Global.getDS4ControlsByName(item.Name), item.InnerText);
+                        customMapMacros[Global.getDS4ControlsByName(item.Name)] = item.InnerText;
                     }
 
                     //string[] skeys;
@@ -4034,11 +4052,11 @@ namespace DS4WinWPF.DS4Control.DTOXml
                             if (item.Attributes["Trigger"] != null)
                             {
                                 int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                                shiftTriggers.TryAdd(currentControl, shiftT);
+                                shiftTriggers[currentControl] = shiftT;
                             }
 
                             //UpdateDS4CKeyType(device, item.Name, false, keyType);
-                            customMapKeyTypes.Add(Global.getDS4ControlsByName(item.Name), keyType);
+                            customMapKeyTypes[Global.getDS4ControlsByName(item.Name)] = keyType;
                         }
                     }
                 }
@@ -4106,11 +4124,11 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         if (item.Attributes["Trigger"] != null)
                         {
                             int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                            shiftTriggers.TryAdd(currentControl, shiftT);
+                            shiftTriggers[currentControl] = shiftT;
                         }
 
                         //UpdateDS4CExtra(device, item.Name, false, item.InnerText);
-                        customMapExtras.Add(Global.getDS4ControlsByName(item.Name), item.InnerText);
+                        customMapExtras[Global.getDS4ControlsByName(item.Name)] = item.InnerText;
                     }
                 }
             }
@@ -4162,10 +4180,10 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         if (item.Attributes["Trigger"] != null)
                         {
                             int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                            shiftTriggers.TryAdd(currentControl, shiftT);
+                            shiftTriggers[currentControl] = shiftT;
                         }
 
-                        customMapMacro.Add(Global.getDS4ControlsByName(item.Name), item.InnerText);
+                        customMapMacro[Global.getDS4ControlsByName(item.Name)] = item.InnerText;
                     }
                 }
             }

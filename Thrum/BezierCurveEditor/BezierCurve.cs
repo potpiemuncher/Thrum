@@ -33,6 +33,7 @@
 */
 using System;
 using System.Globalization;
+using DS4WinWPF.DS4Control.DTOXml;
 
 namespace DS4Windows
 {
@@ -71,10 +72,16 @@ namespace DS4Windows
                 {
                     //var bezierDef = value.Split(new Char[] { ',' }, 4);
                     //CultureInfo usDataFormatCulture = CultureInfo.CreateSpecificCulture("en-US");
-                    if (bezierMatch.Groups.Count < 5 || !double.TryParse(bezierMatch.Groups[1].Value, out mX1) ||
-                        !double.TryParse(bezierMatch.Groups[2].Value, out mY1) || !double.TryParse(bezierMatch.Groups[3].Value, out mX2) ||
-                        !double.TryParse(bezierMatch.Groups[4].Value, out mY2))
+                    if (bezierMatch.Groups.Count < 5 || !XmlDataUtilities.TryParseDecimal(bezierMatch.Groups[1].Value, out mX1) ||
+                        !XmlDataUtilities.TryParseDecimal(bezierMatch.Groups[2].Value, out mY1) || !XmlDataUtilities.TryParseDecimal(bezierMatch.Groups[3].Value, out mX2) ||
+                        !XmlDataUtilities.TryParseDecimal(bezierMatch.Groups[4].Value, out mY2))
                         mX1 = mY1 = mX2 = mY2 = 0;
+                }
+                else
+                {
+                    // An empty curve is linear. It used to keep the curve of the
+                    // profile loaded before.
+                    mX1 = mY1 = mX2 = mY2 = 0;
                 }
             }
         }

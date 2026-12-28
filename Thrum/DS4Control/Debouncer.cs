@@ -8,14 +8,18 @@ public class Debouncer(TimeSpan duration)
 {
     private readonly Dictionary<string, DebouncerInstance> _debouncers = new();
 
+    // Follows the setting. Reading the constructor value here kept debouncing off
+    // for a controller that connected with the setting at 0.
+    private TimeSpan _duration = duration;
+
     public void AddDebouncer(string name)
     {
-        _debouncers[name] = new DebouncerInstance(duration);
+        _debouncers[name] = new DebouncerInstance(_duration);
     }
 
     public DS4State ProcessInput(DS4State cState)
     {
-        if (duration.TotalMilliseconds == 0) return cState;
+        if (_duration.TotalMilliseconds == 0) return cState;
 
         DS4State modifiedState = new();
         cState.CopyTo(modifiedState);
@@ -32,6 +36,7 @@ public class Debouncer(TimeSpan duration)
 
     public void SetDuration(TimeSpan newDuration)
     {
+        _duration = newDuration;
         foreach (var debouncer in _debouncers.Values)
         {
             debouncer.Duration = newDuration;

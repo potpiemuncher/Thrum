@@ -173,10 +173,11 @@ lane. Its settings are saved in the selected controller's active profile.
 selected app as a fallback. For an app-session source, **Play app through
 controller** can also send that app to the controller speaker or AUX headset.
 
-The important status is the output status, not only the moving input meter. If it
-says **Capturing, but not reaching the controller**, read the reason shown beside
-the source. Direct Bluetooth haptics serves the Windows mix and render endpoints;
-an app session or controller-audio source needs a virtual output path.
+The important status is the output status, not only the moving input meter.
+**Active over Bluetooth** or **Active over wired USB** means the vibration goes
+to the controller. Every source works both ways and none needs a virtual
+controller, except the emulated controller-audio endpoint, which is part of one.
+A gain of 0% turns the vibration off.
 
 For transport details and controller-speaker setup, see
 [DualSense Bluetooth Audio and Haptics](docs/dualsense-bluetooth-audio-haptics.md).
@@ -362,9 +363,10 @@ package is unvalidated, the card lists what could not be confirmed. Thrum
 intentionally fails closed rather than accepting an unknown or merely signed package.
 
 If the recognized driver is experimental, read and accept **Use virtual
-controllers (experimental kernel driver)**. The virtual-audio checkbox is not a
-general-purpose fix and should remain off unless you specifically need those
-endpoints and accept their separate risk.
+controllers (experimental kernel driver)**. The virtual-audio checkbox does not
+affect whether a virtual controller can be created. It is on by default, and you
+can turn it off if you do not need game haptics or the pad's speaker and
+microphone in Native PS5 mode.
 
 ### Audio Haptics has input but no controller output
 

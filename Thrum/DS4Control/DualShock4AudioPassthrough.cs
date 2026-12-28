@@ -102,10 +102,19 @@ namespace DS4Windows
             {
                 lock (slotWorkerLocks[slot])
                 {
-                    previous?.Dispose();
-                    StartWorker(slot, device, speakerVolume, compression,
-                        bassBoost, captureEndpointId, endpointKind,
-                        directSpeakerSource, headsetOnlyAudio, generation);
+                    try
+                    {
+                        previous?.Dispose();
+                        StartWorker(slot, device, speakerVolume, compression,
+                            bassBoost, captureEndpointId, endpointKind,
+                            directSpeakerSource, headsetOnlyAudio, generation);
+                    }
+                    finally
+                    {
+                        // A start that was cancelled or never succeeded has
+                        // no Stop after it that would undo the power change.
+                        RestorePowerPolicyIfIdle();
+                    }
                 }
             }, $"DualShock 4 audio startup {slot + 1}");
         }
@@ -140,18 +149,31 @@ namespace DS4Windows
 
         private void RestorePowerPolicyIfIdle()
         {
+            DualShock4BluetoothPowerPolicy.RestoreIfChanged(IsIdle);
+        }
+
+        private bool IsIdle()
+        {
             lock (syncRoot)
             {
                 for (int index = 0; index < slots.Length; index++)
                 {
                     if (slots[index] != null || pendingStarts[index] != null)
                     {
-                        return;
+                        return false;
                     }
                 }
-            }
 
-            DualShock4BluetoothPowerPolicy.RestoreIfChanged();
+                return true;
+            }
+        }
+
+        private bool IsCurrentGeneration(int slot, int generation)
+        {
+            lock (syncRoot)
+            {
+                return generation == startGenerations[slot];
+            }
         }
 
         public void ResetForServiceStop()
@@ -220,7 +242,8 @@ namespace DS4Windows
             // periodic 40-110 ms radio stalls even though every 4 ms speaker
             // report was submitted on time.
             DualShock4BluetoothPowerPolicy.
-                EnsureDisabledForActivePowerScheme();
+                EnsureDisabledForActivePowerScheme(
+                    () => IsCurrentGeneration(slot, generation));
 
             for (int attempt = 0; attempt < attempts; attempt++)
             {

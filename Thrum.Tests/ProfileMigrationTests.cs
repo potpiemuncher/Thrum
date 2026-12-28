@@ -140,24 +140,24 @@ namespace DS4WindowsTests
   <LSDeadZoneType>Radial</LSDeadZoneType>
   <RSDeadZoneType>Radial</RSDeadZoneType>
   <LSAxialDeadOptions>
-    <DeadZoneX>0</DeadZoneX>
-    <DeadZoneY>0</DeadZoneY>
-    <MaxZoneX>0</MaxZoneX>
-    <MaxZoneY>0</MaxZoneY>
-    <AntiDeadZoneX>0</AntiDeadZoneX>
-    <AntiDeadZoneY>0</AntiDeadZoneY>
-    <MaxOutputX>0</MaxOutputX>
-    <MaxOutputY>0</MaxOutputY>
+    <DeadZoneX>10</DeadZoneX>
+    <DeadZoneY>10</DeadZoneY>
+    <MaxZoneX>100</MaxZoneX>
+    <MaxZoneY>100</MaxZoneY>
+    <AntiDeadZoneX>20</AntiDeadZoneX>
+    <AntiDeadZoneY>20</AntiDeadZoneY>
+    <MaxOutputX>100</MaxOutputX>
+    <MaxOutputY>100</MaxOutputY>
   </LSAxialDeadOptions>
   <RSAxialDeadOptions>
-    <DeadZoneX>0</DeadZoneX>
-    <DeadZoneY>0</DeadZoneY>
-    <MaxZoneX>0</MaxZoneX>
-    <MaxZoneY>0</MaxZoneY>
-    <AntiDeadZoneX>0</AntiDeadZoneX>
-    <AntiDeadZoneY>0</AntiDeadZoneY>
-    <MaxOutputX>0</MaxOutputX>
-    <MaxOutputY>0</MaxOutputY>
+    <DeadZoneX>10</DeadZoneX>
+    <DeadZoneY>10</DeadZoneY>
+    <MaxZoneX>100</MaxZoneX>
+    <MaxZoneY>100</MaxZoneY>
+    <AntiDeadZoneX>20</AntiDeadZoneX>
+    <AntiDeadZoneY>20</AntiDeadZoneY>
+    <MaxOutputX>100</MaxOutputX>
+    <MaxOutputY>100</MaxOutputY>
   </RSAxialDeadOptions>
   <LSRotation>0</LSRotation>
   <RSRotation>0</RSRotation>
@@ -224,9 +224,9 @@ namespace DS4WindowsTests
   </GyroControlsSettings>
   <GyroMouseSmoothingSettings>
     <UseSmoothing>False</UseSmoothing>
-    <SmoothingMethod>one-euro</SmoothingMethod>
+    <SmoothingMethod>none</SmoothingMethod>
     <SmoothingWeight>50</SmoothingWeight>
-    <SmoothingMinCutoff>0.4</SmoothingMinCutoff>
+    <SmoothingMinCutoff>1</SmoothingMinCutoff>
     <SmoothingBeta>0.7</SmoothingBeta>
   </GyroMouseSmoothingSettings>
   <GyroMouseHAxis>0</GyroMouseHAxis>
@@ -241,8 +241,8 @@ namespace DS4WindowsTests
   <GyroMouseStickHAxis>0</GyroMouseStickHAxis>
   <GyroMouseStickDeadZone>30</GyroMouseStickDeadZone>
   <GyroMouseStickMaxZone>830</GyroMouseStickMaxZone>
-  <GyroMouseStickOutputStick>None</GyroMouseStickOutputStick>
-  <GyroMouseStickOutputStickAxes>None</GyroMouseStickOutputStickAxes>
+  <GyroMouseStickOutputStick>RightStick</GyroMouseStickOutputStick>
+  <GyroMouseStickOutputStickAxes>XY</GyroMouseStickOutputStickAxes>
   <GyroMouseStickAntiDeadX>0.4</GyroMouseStickAntiDeadX>
   <GyroMouseStickAntiDeadY>0.4</GyroMouseStickAntiDeadY>
   <GyroMouseStickInvert>0</GyroMouseStickInvert>
@@ -253,7 +253,7 @@ namespace DS4WindowsTests
   <GyroMouseStickJitterCompensation>False</GyroMouseStickJitterCompensation>
   <GyroMouseStickSmoothingSettings>
     <UseSmoothing>False</UseSmoothing>
-    <SmoothingMethod>one-euro</SmoothingMethod>
+    <SmoothingMethod>none</SmoothingMethod>
     <SmoothingWeight>50</SmoothingWeight>
     <SmoothingMinCutoff>0.4</SmoothingMinCutoff>
     <SmoothingBeta>0.7</SmoothingBeta>
@@ -269,7 +269,9 @@ namespace DS4WindowsTests
   </GyroSwipeSettings>
   <BTPollRate>4</BTPollRate>
   <LSOutputCurveMode>linear</LSOutputCurveMode>
+  <LSOutputCurveCustom />
   <RSOutputCurveMode>linear</RSOutputCurveMode>
+  <RSOutputCurveCustom />
   <LSSquareStick>False</LSSquareStick>
   <RSSquareStick>False</RSSquareStick>
   <SquareStickRoundness>5</SquareStickRoundness>
@@ -284,17 +286,17 @@ namespace DS4WindowsTests
   <RSOutputMode>Controls</RSOutputMode>
   <LSOutputSettings>
     <FlickStickSettings>
-      <RealWorldCalibration>0</RealWorldCalibration>
-      <FlickThreshold>0</FlickThreshold>
-      <FlickTime>0</FlickTime>
+      <RealWorldCalibration>5.3</RealWorldCalibration>
+      <FlickThreshold>0.9</FlickThreshold>
+      <FlickTime>0.1</FlickTime>
       <MinAngleThreshold>0</MinAngleThreshold>
     </FlickStickSettings>
   </LSOutputSettings>
   <RSOutputSettings>
     <FlickStickSettings>
-      <RealWorldCalibration>0</RealWorldCalibration>
-      <FlickThreshold>0</FlickThreshold>
-      <FlickTime>0</FlickTime>
+      <RealWorldCalibration>5.3</RealWorldCalibration>
+      <FlickThreshold>0.9</FlickThreshold>
+      <FlickTime>0.1</FlickTime>
       <MinAngleThreshold>0</MinAngleThreshold>
     </FlickStickSettings>
   </RSOutputSettings>
@@ -321,6 +323,7 @@ namespace DS4WindowsTests
     </AudioSettings>
   </DualSenseControllerSettings>
   <L2OutputCurveMode>linear</L2OutputCurveMode>
+  <L2OutputCurveCustom />
   <L2TwoStageMode>Disabled</L2TwoStageMode>
   <R2TwoStageMode>Disabled</R2TwoStageMode>
   <L2HipFireTime>100</L2HipFireTime>
@@ -332,8 +335,11 @@ namespace DS4WindowsTests
   <R2TriggerEffectStart>0</R2TriggerEffectStart>
   <R2TriggerEffectStrength>0</R2TriggerEffectStrength>
   <R2OutputCurveMode>linear</R2OutputCurveMode>
+  <R2OutputCurveCustom />
   <SXOutputCurveMode>linear</SXOutputCurveMode>
+  <SXOutputCurveCustom />
   <SZOutputCurveMode>linear</SZOutputCurveMode>
+  <SZOutputCurveCustom />
   <TrackballMode>False</TrackballMode>
   <TrackballFriction>10</TrackballFriction>
   <TouchRelMouseRotation>0</TouchRelMouseRotation>

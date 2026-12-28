@@ -1,4 +1,4 @@
-# Release readiness — Thrum 0.9.0-beta.2
+# Release readiness — Thrum 0.9.0-beta.3
 
 Pre-release review, 2026-09-24. Every change made is listed with its reason in
 [CHANGES-REVIEW.md](CHANGES-REVIEW.md); this file is the summary, the open
@@ -311,9 +311,8 @@ Until then nothing in Thrum needs to change.
    allows app-local deployment: CI can copy `vcruntime140.dll` from the
    runner's Visual Studio `VC\Redist` folder next to `Thrum.exe`. The README
    lists it as an optional download in the meantime.
-8. **Repository leftovers**: `ds4w.bat` at the root installs upstream
-   DS4Windows, not Thrum. `TODO.md` is upstream's. Delete them, or leave them if
-   keeping upstream files eases merges (ADR-0002).
+8. **Repository leftovers**: `TODO.md` is upstream's wish list. `ds4w.bat`, which
+   installed upstream DS4Windows and not Thrum, has been deleted.
 9. **Git history** still contains the personal email address and local account
    path removed in 7bc0216. Removing them from history means rewriting and
    force-pushing the default branch; decide whether that is worth it.
@@ -445,9 +444,9 @@ is in the review workflow output.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Critical | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 4 |
 | High | 32 | 1 | 0 | 2 | 1 | 0 | 0 | 36 |
-| Medium | 51 | 7 | 0 | 3 | 0 | 2 | 169 | 232 |
-| Low | 16 | 3 | 0 | 0 | 0 | 1 | 221 | 241 |
-| **All** | 103 | 11 | 0 | 5 | 1 | 3 | 390 | 513 |
+| Medium | 56 | 7 | 0 | 3 | 0 | 2 | 164 | 232 |
+| Low | 21 | 3 | 0 | 0 | 0 | 1 | 216 | 241 |
+| **All** | 113 | 11 | 0 | 5 | 1 | 3 | 380 | 513 |
 
 Paths are relative to `Thrum/` unless they start with another top-level folder.
 
@@ -586,10 +585,10 @@ Paths are relative to `Thrum/` unless they start with another top-level folder.
 | C134 | `DS4Control/MouseCursor.cs:93` | Weighted-average gyro mouse smoothing is a no-op: the smoothing weight is hard-coded to 0 and the editor slider does nothing | Proposed | Derive the weight from tempInfo.smoothingWeight when gyroSmooth is set, for example gyroSmoothWeight = Math.Clamp(1.0 - tempInfo.smoothingWeight, 0.0, 0.995) to match upstream's older semantics. |
 | C444 | `DS4Control/OutputKBM/SendInputHandler.cs:127` | SendInput wheel event passes cbSize = inputs*sizeof(INPUT), so diagonal two-finger scrolls are dropped | Proposed | Pass Marshal.SizeOf<INPUT>() as cbSize, and skip the call when inputs == 0. |
 | C124 | `DS4Control/ProcessLoopbackWaveCapture.cs:109` | Fixed 'selected app' capture never notices the target exiting; status stays 'Audio Haptics is active.' while no audio flows | Proposed | In fixed mode, run a lightweight liveness check (a Process.WaitForExit handle or a periodic HasExited check). |
-| C125 | `DS4Control/ProcessLoopbackWaveCapture.cs:192` | Saved process ID is trusted without an identity check, so after a reboot or PID reuse Audio Haptics captures an unrelated app | Proposed | Accept settings.ProcessId only if the live process's ProcessName (and path, when known) matches the saved ExecutableName/ProcessPath. |
-| C126 | `DS4Control/ProcessLoopbackWaveCapture.cs:206` | ResolveProcessId scans every process's MainModule, on the Highest-priority haptics writer thread every 250 ms and on the auto-detect monitor every 500 ms | Proposed | Return 0 immediately when ProcessPath and ExecutableName are both empty. |
+| C125 | `DS4Control/ProcessLoopbackWaveCapture.cs:192` | Saved process ID is trusted without an identity check, so after a reboot or PID reuse Audio Haptics captures an unrelated app | Fixed (second review) | The saved ID is used only when the program name still matches. |
+| C126 | `DS4Control/ProcessLoopbackWaveCapture.cs:206` | ResolveProcessId scans every process's MainModule, on the Highest-priority haptics writer thread every 250 ms and on the auto-detect monitor every 500 ms | Fixed (second review) | Nothing is scanned without a program name, and only name matches are opened. |
 | C127 | `DS4Control/ProcessLoopbackWaveCapture.cs:212` | Automatic game detection reads MainModule of every process every 500 ms while no game is running | Proposed | Return 0 immediately when no identity is configured. |
-| C128 | `DS4Control/ProcessLoopbackWaveCapture.cs:251` | Automatic mode scans every process's MainModule twice a second while no game is running, on an AboveNormal-priority thread (and runs twice per slot) | Proposed | Only enumerate when ProcessPath or ExecutableName is non-empty. |
+| C128 | `DS4Control/ProcessLoopbackWaveCapture.cs:251` | Automatic mode scans every process's MainModule twice a second while no game is running, on an AboveNormal-priority thread (and runs twice per slot) | Fixed (second review) | Nothing is scanned without a program name, and only name matches are opened. |
 | C000 | `DS4Control/ScpUtil.cs:184` | A lightbar macro from the previous profile stays active after switching profiles | Proposed | In the setter, also set LightbarMacro = null (or a new inactive LightbarMacro) when the value is null or empty, so Reset() clears the runtime object. |
 | C002 | `DS4Control/ScpUtil.cs:1488` | A corrupt Actions.xml is never repaired: every launch rewrites every profile file, logs the same error once per profile, and leaves all special actions silently gone | Proposed | When ActionsDTO deserialization fails, rename the bad file (Actions.xml.unreadable), recreate the default action set with SaveActions(), and log or notify once in plain language. |
 | C004 | `DS4Control/ScpUtil.cs:3444` | TranslateCoorToAbsDisplay uses Left + Right instead of the display width, so absolute-mouse mapping to a monitor that is not at the virtual-desktop origin is wrong | Proposed | Use `widthRatio = absDisplayBounds.Width / fullDesktopBounds.Width; bX = (absDisplayBounds.Left - fullDesktopBounds.Left) / fullDesktopBounds.Width;` and the same for Y. |
@@ -680,8 +679,8 @@ Paths are relative to `Thrum/` unless they start with another top-level folder.
 | C322 | `DS4Library/InputDevices/DualSenseHapticsStreamer.cs:619` | Stream aborts for good after ~0.5 s of rejected writes (including non-fault rejections); log shows Win32 error 0 | Proposed | Treat saturation and ownership-transition rejections as transient: keep the loop running and back off. |
 | C328 | `DS4Library/InputDevices/JoyConDevice.cs:401` | Joy-Con USB grip handshake loops forever (tight spin on unplug) while holding lock(Devices) on the ControlService event thread | Proposed | Bound every handshake loop with a deadline or retry count (for example 2 s). |
 | C330 | `DS4Library/InputDevices/SwitchProDevice.cs:891` | Subcommand reply matching uses && instead of \|\| and accepts stale or unrelated reports as SPI calibration data | Proposed | Wait for the actual matching reply: loop while `tmpReport[0] != 0x21 \|\| tmpReport[14] != subcommand` (with the existing tries and timeout bound). |
-| C331 | `DS4Library/InputDevices/SwitchProDevice.cs:1003` | Switch Pro / Joy-Con init: null Subcommand result causes NullReferenceException that StartUpdate does not catch | Proposed | When Subcommand gets a null or short response during init, throw IOException (or null-check in CalibrationData). |
-| C461 | `HidLibrary/HidDevice.cs:341` | HID read/write paths silently re-open the device exclusively outside handleLock after CloseDevice, and use raw handles without AddRef | Proposed | Remove the lazy `??=` re-open from ReadFile/Write*. |
+| C331 | `DS4Library/InputDevices/SwitchProDevice.cs:1003` | Switch Pro / Joy-Con init: null Subcommand result causes NullReferenceException that StartUpdate does not catch | Fixed (second review) | Any failure during setup is caught, logged and closes the controller. |
+| C461 | `HidLibrary/HidDevice.cs:341` | HID read/write paths silently re-open the device exclusively outside handleLock after CloseDevice, and use raw handles without AddRef | Fixed (second review) | Reads and writes take a counted reference on the open handle and never reopen it. |
 | C258 | `LogWriter.cs:52` | Export Log silently fails: every exception swallowed, writer leaked | Proposed | Use `using var stream = new StreamWriter(filename)`. |
 | C256 | `ProfileEntity.cs:98` | Profile rename/delete leave controller slots, linked profiles and auto-profile rules pointing at the old name; IO errors are unhandled | Proposed | After a successful move, raise an event that MainWindow uses to update ProfilePath/OlderProfilePath for the affected slots, linked profiles and AutoProfileEntity names, then save. |
 | C257 | `ProfileEntity.cs:108` | Renaming a profile orphans every reference to it, and an IO error in File.Move crashes the app | Proposed | Wrap File.Move in try/catch with a plain message. |
@@ -763,10 +762,10 @@ Paths are relative to `Thrum/` unless they start with another top-level folder.
 | C105 | `DS4Control/AudioHapticsService.cs:322` | Runtime status struct is written from several threads without synchronisation; the 'stopped' event is dead code | Proposed | Store the status in a small immutable class and publish it with Volatile.Write/Read, and remove `stopped`. |
 | C111 | `DS4Control/AudioHapticsService.cs:1285` | MMDevice.AudioClient creates a new IAudioClient on each access; these are never disposed, and nor are the endpoints enumerated for candidate selection | Proposed | `using AudioClient client = endpoint.AudioClient; WaveFormat f = client.MixFormat;` and dispose the MMDevices from enumerations that are not returned (or return IDs and reopen the one needed). |
 | C459 | `DS4Control/AudioHapticsSourceValidation.cs:54` | Audio Haptics source validation messages use jargon ('render endpoint', 'system-mix endpoint') | Proposed | Use plain language, e.g. 'Windows has no default speakers or headphones set' and 'Controller audio is off. |
-| C032 | `DS4Control/ControlService.cs:1368` | ChangeMotionEventStatus captures the loop variable 'i', so DSU motion is not re-armed with 4 or more controllers | Proposed | Test tempIdx instead of i, and use dev.DeviceSlotNumber as the slot. |
+| C032 | `DS4Control/ControlService.cs:1368` | ChangeMotionEventStatus captures the loop variable 'i', so DSU motion is not re-armed with 4 or more controllers | Fixed (second review) | Motion is bound to the controller's own slot. |
 | C033 | `DS4Control/ControlService.cs:1395` | Dead async void UseUDPPort and unused changingUDPPort | Proposed | Delete UseUDPPort and changingUDPPort. |
 | C034 | `DS4Control/ControlService.cs:1651` | Unconditional Thread.Sleep(2000) delays controller availability on every start | Fixed (owner request) | Removed. Inherited from DS4Windows, where it followed the ViGEmBus connection. A start now waits (up to 2 s) only for a VIIPER backend Thrum launched in the last 10 s. |
-| C039 | `DS4Control/ControlService.cs:1868` | An unvalidated ProcessPriority index from settings throws at the end of Start | Proposed | Clamp processPriority in AppSettings PostProcessLoad, or use a bounds-checked lookup with a Normal fallback. |
+| C039 | `DS4Control/ControlService.cs:1868` | An unvalidated ProcessPriority index from settings throws at the end of Start | Fixed (second review) | The setting is clamped to the known priorities. |
 | C044 | `DS4Control/ControlService.cs:2986` | The profile 'Launch program' option hides launch failures and scans every process on each profile check | Proposed | Log a plain message on failure, compare with OrdinalIgnoreCase, dispose the Process objects, and use a pooled Task.Delay instead of Thread.Sleep(5000). |
 | C143 | `DS4Control/ControlServiceDeviceOptions.cs:485` | An unknown enum value in ControllerConfigs.xml silently resets all DualSense options for that controller | Proposed | Log one plain-language warning that names the controller and the option block. |
 | C194 | `DS4Control/DTOXml/AppSettingsDTO.cs:874` | The CustomLed7 ShouldSerialize check uses > 7 where the others use >= N | Proposed | Use `>= 7` to match CustomLed5/6/8. |
@@ -797,7 +796,7 @@ Paths are relative to `Thrum/` unless they start with another top-level folder.
 | C118 | `DS4Control/GameBarIntegration.cs:521` | About 450 lines of unreachable UI Automation and diagnostics code in GameBarIntegration | Proposed | Delete the unreachable UIA and diagnostics methods, or expose them through the existing diagnostics bundle if they are still wanted. |
 | C119 | `DS4Control/GameBarIntegration.cs:718` | Timed-out Game Bar probe is killed without waiting, so its result file can be left in %TEMP% | Proposed | After TerminateProcess, call WaitForSingleObject(hProcess, a short timeout) before deleting the file. |
 | C151 | `DS4Control/HidHideAPIDevice.cs:53` | HidHide open failure is silent: the constructor throws away the Win32 error | Proposed | Store Marshal.GetLastWin32Error() after CreateFile in a LastOpenError property. |
-| C152 | `DS4Control/HidHideAPIDevice.cs:127` | HidHide list reads parse uninitialised memory on IOCTL failure, and callers write the result back to the persistent blacklist | Proposed | Add TryGetBlacklist that mirrors TryGetWhitelist: check both IOCTL results, use bytesReturned from the second call, and retry once on ERROR_INSUFFICIENT_BUFFER. |
+| C152 | `DS4Control/HidHideAPIDevice.cs:127` | HidHide list reads parse uninitialised memory on IOCTL failure, and callers write the result back to the persistent blacklist | Fixed (second review) | A list that could not be read is never written back. |
 | C078 | `DS4Control/Mapping.cs:936` | Commit takes the shared write lock without try/finally, so any exception inside it would freeze input on every controller | Proposed | Wrap the body in try { ... } finally { syncStateLock.ExitWriteLock(); }, and read Global.outputKBMHandler into a local once per Commit. |
 | C079 | `DS4Control/Mapping.cs:1181` | ds4ControlMapping comments no longer match the DS4Controls enum, and every control after SideR shares macro-done slot 0 | Proposed | Build the table from a Dictionary<DS4Controls, int> or a switch keyed by enum name, extend it to LAST_DS4_ACTION, and size macrodone to match. |
 | C082 | `DS4Control/Mapping.cs:3541` | The lightbar-macro task and its CancellationTokenSource are single statics shared by all controllers | Proposed | Make threadCts and lightbarMacroTask per-device arrays. |
@@ -814,7 +813,7 @@ Paths are relative to `Thrum/` unless they start with another top-level folder.
 | C162 | `DS4Control/OutSlotDevice.cs:187` | OutSlotDevice finalizer runs event handlers and logging on the finalizer thread | Proposed | Remove the finalizer. The class owns no unmanaged resources. |
 | C443 | `DS4Control/OutputKBM/SendInputHandler.cs:51` | SendInputHandler allocates a new INPUT[] for every mouse and key event on the input thread | Proposed | Reuse a [ThreadStatic] INPUT[2] buffer (or stackalloc with a pointer P/Invoke overload), and log a rate-limited diagnostic when SendInput returns 0. |
 | C161 | `DS4Control/OutputSlotManager.cs:322` | OutputSlotManager dead and broken code: RunningQueue is never true and the slot range guards never fire | Proposed | Remove queuedTasks, RunningQueue and both wait loops (or implement them). |
-| C455 | `DS4Control/OutputSlotPersist.cs:103` | OutputSlotPersist.WriteConfig never reports success, only catches UnauthorizedAccess, and truncates in place | Proposed | Set result = true on success, catch IOException, and write to a temp file then File.Replace/Move (as TriggerLabPresetStore.AtomicWrite already does). |
+| C455 | `DS4Control/OutputSlotPersist.cs:103` | OutputSlotPersist.WriteConfig never reports success, only catches UnauthorizedAccess, and truncates in place | Fixed (second review) | Saved through a temporary file with a backup; failures are reported. |
 | C160 | `DS4Control/ProcessLoopbackAudioClient.cs:34` | Per-app capture error sends Windows 10 users looking for a build that does not exist | Proposed | Word it as 'Per-app Audio Haptics needs Windows 11. |
 | C132 | `DS4Control/ProcessLoopbackWaveCapture.cs:401` | Real-time capture thread allocates a WaveInEventArgs for every capture packet | Proposed | Cache one WaveInEventArgs per session, updating it when the scratch buffer or byte count changes, or use a custom reusable args type. |
 | C142 | `DS4Control/ProfileFeatureSettings.cs:90` | Audio Haptics profile XML stores the full executable path (including the Windows user name) and a volatile PID | Proposed | Mark ProcessId [XmlIgnore]. Store ProcessPath with %USERPROFILE%/%LOCALAPPDATA% tokens, or store only the executable name plus a relative launcher path. |
@@ -967,7 +966,7 @@ Paths are relative to `Thrum/` unless they start with another top-level folder.
 | C468 | `VJoyFeeder/vJoyFeeder.cs:676` | vJoy feeder messages print literal '{DrvVer}' / '{vJoyID}' and the acquire check is inverted | Proposed | Add the `$` prefixes. Treat OWN, or FREE with a successful AcquireVJD, as success; treat BUSY, MISS and UNKN as failure with a plain-language message. |
 | C495 | `app.manifest:49` | app.manifest declares no dpiAwareness (PerMonitorV2) and lists Windows 7/8/8.1, which .NET 8 cannot run on | Proposed | Add `<dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>` with a `dpiAware true/pm` fallback, and drop the pre-Windows 10 supportedOS lines. |
 | C260 | `runtimeconfig.template.json:3` | Satellite-assembly probing path is relative to the working directory | Proposed | Leave the satellite folders in their default layout next to the exe, or add an AssemblyLoadContext.Default.Resolving handler that loads satellites from Path.Combine(AppContext.BaseDirectory, "Lang", culture). |
-| C493 | `ds4w.bat:44` | Legacy ds4w.bat at repo root downloads and installs upstream DS4Windows and deletes %LOCALAPPDATA%\DS4Windows | Proposed | Delete ds4w.bat before public release. |
+| C493 | `ds4w.bat:44` | Legacy ds4w.bat at repo root downloads and installs upstream DS4Windows and deletes %LOCALAPPDATA%\DS4Windows | Fixed (beta 3 review) | Deleted. |
 | C217 | `extras/install-viiper-backend.ps1:492` | A failed backend stop leaves viiper.exe.new and licenses.txt.new in the install folder | Proposed | Stop the processes before staging, or delete the .new files in the failure path. |
 | C512 | `utils/post-build.py:111` | post-build.py produces dead outputs and zips the whole parent folder | Proposed | Fix the comment (or drop the manifest until an updater exists), drop newest.txt, and zip from a temporary staging folder that contains only Thrum/. |
 | C101 | `DS4Control/AudioHapticsService.cs:108` | Warning logged on every profile load when a non-DualSense pad uses a profile with Audio Haptics enabled | Fixed (Phase 1) |  |

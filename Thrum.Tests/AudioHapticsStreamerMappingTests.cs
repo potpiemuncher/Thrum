@@ -8,7 +8,7 @@ public class AudioHapticsStreamerMappingTests
     // --- Gain conversion: 0 / 100 / 200 percent ---
 
     [TestMethod]
-    public void GainPercentZeroMapsToStreamerGain0_1Clamped()
+    public void GainPercentZeroTurnsTheStreamerOff()
     {
         AudioHapticsProfileSettings settings = new AudioHapticsProfileSettings
         {
@@ -20,7 +20,7 @@ public class AudioHapticsStreamerMappingTests
         AudioHapticsStreamerMapping.BTHapticsOptions opts =
             AudioHapticsStreamerMapping.Map(settings);
 
-        Assert.AreEqual(0.1, opts.Gain);
+        Assert.AreEqual(DualSenseControllerOptions.HapticsMode.Off, opts.Mode);
     }
 
     [TestMethod]

@@ -176,3 +176,31 @@ twice on connect (#66), and USB users were incorrectly rejected (#65). The #65
 implementation is complete in code; its remaining evidence is a wired hardware
 pass covering strength, ordinary-rumble contention, unplug/failure status and
 ordinary-rumble restoration.
+
+## Controller state in haptics frames (after beta 3)
+
+The hardware run above used the streamer's fixed state template in every frame.
+That template also replaced the profile's lightbar, player LEDs, triggers and
+microphone settings. The frames now carry the profile's or the game's state
+instead. `BluetoothStandaloneHapticsState.Apply` puts back only what the
+controller needs to play the haptics block, with the values of the template
+that was felt on hardware:
+
+- flag byte 0: `0x01` set, `0x02` (rumble instead of haptics) clear;
+- both motor bytes 0;
+- flag byte 38: `0x04` (improved rumble) set;
+- volumes, audio routing, power save and the haptics filter, but only where the
+  profile or game does not set them itself.
+
+The microphone volume is never taken from the template. Audio Haptics from an
+app or from game detection uses the same method. Before, those frames went out
+with the profile's rumble-mode flags.
+
+While frames are being sent, a state change (a lightbar step, for example) no
+longer goes out as a report of its own, because that report held a silent
+haptics block. It waits for the next frame, at most about 11 ms.
+
+This is covered by unit tests only (`BluetoothStandaloneHapticsTests`). Still to
+be checked on a controller: the strength against the 2026-08-03 result, with
+the default rumble mode and with a rainbow lightbar. If the vibration is weak or
+gone, first compare the three mode bits above with a capture of the template.

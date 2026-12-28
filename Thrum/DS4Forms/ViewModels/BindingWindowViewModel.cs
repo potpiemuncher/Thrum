@@ -138,6 +138,9 @@ namespace DS4WinWPF.DS4Forms.ViewModels
 
             if (!string.IsNullOrEmpty(setting.shiftExtras))
             {
+                // A shift layer can hold extras only (rumble, colour) and no
+                // binding. Without its trigger the next save turned it off.
+                shiftOutBind.shiftTrigger = setting.shiftTrigger;
                 shiftOutBind.ParseExtras(setting.shiftExtras);
             }
 
@@ -688,8 +691,11 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                     settings.extras = string.Empty;
                 }
 
-                if (LightbarMacro is not null && LightbarMacro.Macro.Count > 0)
-                    settings.LightbarMacroString = LightbarMacro.Compile();
+                // Write the empty string too: a macro whose steps were all
+                // removed used to stay in the profile and come back.
+                settings.LightbarMacroString =
+                    LightbarMacro is not null && LightbarMacro.Macro.Count > 0 ?
+                    LightbarMacro.Compile() : string.Empty;
 
                 Global.RefreshActionAlias(settings, shiftBind);
             }

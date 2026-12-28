@@ -56,8 +56,8 @@ namespace DS4Windows
         }
 
         /// <summary>
-        /// False until this build has written a record. Entries left by older
-        /// builds (which kept no record) are then treated as Thrum's once.
+        /// False until Thrum has written a record. Entries found then are left
+        /// alone: nothing tells an old version's from the user's.
         /// </summary>
         internal bool Existed { get; private set; }
 

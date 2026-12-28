@@ -469,6 +469,16 @@ namespace DS4Windows.InputDevices
                         nextDeadlineMs = clock.Elapsed.TotalMilliseconds;
                     }
 
+                    // Before the silence gate below, which skips the rest of
+                    // the pass. A capture on a device that is gone or no longer
+                    // the default is silent, so checking after the gate meant
+                    // the capture that caused the silence was never replaced.
+                    if (needCapture)
+                    {
+                        capture = FollowCaptureSource(capture, captureState,
+                            hapticsRing, audioRing, cancellationToken);
+                    }
+
                     bool hapticsActive = FillHapticsChunk(chunk, hapticsRing,
                         useRumbleSynth, ref primed);
 
@@ -659,11 +669,6 @@ namespace DS4Windows.InputDevices
                     }
 
                     tick++;
-                    if (needCapture)
-                    {
-                        capture = FollowCaptureSource(capture, captureState,
-                            hapticsRing, audioRing, cancellationToken);
-                    }
                 }
             }
             catch (Exception ex)
@@ -1359,6 +1364,15 @@ namespace DS4Windows.InputDevices
         /// cannot hard-clip before Opus encoding.
         /// </summary>
         internal static void DownmixToStereo(ReadOnlySpan<float> samples, int offset,
+            int channels, out float left, out float right)
+        {
+            MixDownToStereo(samples, offset, channels, out left, out right);
+            // One NaN would stay in the low-pass filters and the resampler.
+            left = AudioSampleGuard.FiniteOrZero(left);
+            right = AudioSampleGuard.FiniteOrZero(right);
+        }
+
+        private static void MixDownToStereo(ReadOnlySpan<float> samples, int offset,
             int channels, out float left, out float right)
         {
             if (channels <= 0 || offset < 0 || offset + channels > samples.Length)

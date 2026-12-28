@@ -166,6 +166,23 @@ namespace DS4WinWPF.DS4Control
             //desiredType = contType;
         }
 
+        /// <summary>Gives a device that is already there to a controller.</summary>
+        public void BindInput(int inIdx, string inDisplayString)
+        {
+            // Before the change event: its listeners show these.
+            inputIndex = inIdx;
+            inputDisplayString = inDisplayString;
+            CurrentInputBound = InputBound.Bound;
+        }
+
+        /// <summary>The controller let go of the device; the device stays.</summary>
+        public void UnbindInput()
+        {
+            inputIndex = INPUT_INDEX_DEFAULT;
+            inputDisplayString = string.Empty;
+            CurrentInputBound = InputBound.Unbound;
+        }
+
         public void DetachDevice()
         {
             if (outputDevice != null)

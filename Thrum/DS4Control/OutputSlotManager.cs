@@ -144,23 +144,24 @@ namespace DS4Windows
             return outputDevice;
         }
 
-        private int FindEmptySlot()
+        /// <summary>
+        /// The slot a new device goes into. A slot that was asked for is taken
+        /// or the plug fails; it never lands in another one instead.
+        /// </summary>
+        private int FindEmptySlot(int wantedSlot)
         {
-            int result = -1;
-            for (int i = 0; i < outputDevices.Length && result == -1; i++)
+            if (wantedSlot >= 0)
             {
-                OutputDevice tempdev = outputDevices[i];
-                if (tempdev == null)
-                {
-                    result = i;
-                }
+                return wantedSlot < outputDevices.Length &&
+                    outputDevices[wantedSlot] == null ? wantedSlot : -1;
             }
 
-            return result;
+            return FindOpenSlot()?.Index ?? -1;
         }
 
+        /// <param name="wantedSlot">Index of the slot to use, or -1 for any.</param>
         public void DeferredPlugin(OutputDevice outputDevice, int inIdx, string inDisplayString,
-            OutputDevice[] outdevs, OutContType contType)
+            OutputDevice[] outdevs, OutContType contType, int wantedSlot = -1)
         {
             contType = contType.Normalize();
             ControlService.StartupDiag($"OutputSlotManager.DeferredPlugin enter inIdx={inIdx} contType={contType} outputNull={outputDevice == null}");
@@ -169,7 +170,7 @@ namespace DS4Windows
             //queuedTasks++;
             //Action tempAction = new Action(() =>
             {
-                int slot = FindEmptySlot();
+                int slot = FindEmptySlot(wantedSlot);
                 ControlService.StartupDiag($"OutputSlotManager.DeferredPlugin emptySlot={slot + 1} inIdx={inIdx} contType={contType}");
                 if (slot != -1)
                 {
@@ -308,8 +309,14 @@ namespace DS4Windows
                 if (tmp.CurrentInputBound == OutSlotDevice.InputBound.Unbound &&
                     tmp.CurrentAttachedStatus == OutSlotDevice.AttachedStatus.UnAttached)
                 {
-                    temp = tmp;
-                    break;
+                    if (tmp.CurrentReserveStatus == OutSlotDevice.ReserveStatus.Dynamic)
+                    {
+                        return tmp;
+                    }
+
+                    // Reserved for a device of its own that is not there right
+                    // now. Only used when nothing else is free.
+                    temp ??= tmp;
                 }
             }
 
@@ -354,7 +361,17 @@ namespace DS4Windows
             return temp;
         }
 
-        public OutSlotDevice FindExistUnboundSlotType(OutContType contType)
+        public OutSlotDevice FindExistUnboundSlotType(OutContType contType) =>
+            FindUnboundSlotType(contType, lost: false);
+
+        /// <summary>
+        /// A slot whose device is of this type and waits for a controller, but
+        /// has stopped working. It can be used once the device is replaced.
+        /// </summary>
+        public OutSlotDevice FindLostUnboundSlotType(OutContType contType) =>
+            FindUnboundSlotType(contType, lost: true);
+
+        private OutSlotDevice FindUnboundSlotType(OutContType contType, bool lost)
         {
             OutSlotDevice temp = null;
             string devtype = contType.ToString();
@@ -363,7 +380,8 @@ namespace DS4Windows
                 OutSlotDevice tmp = outputSlots[i];
                 if (tmp.CurrentInputBound == OutSlotDevice.InputBound.Unbound &&
                     (tmp.CurrentAttachedStatus == OutSlotDevice.AttachedStatus.Attached &&
-                    (tmp.OutputDevice != null && tmp.OutputDevice.GetDeviceType() == devtype)))
+                    (tmp.OutputDevice != null && tmp.OutputDevice.GetDeviceType() == devtype &&
+                    tmp.OutputDevice.IsLost == lost)))
                 {
                     temp = tmp;
                     break;

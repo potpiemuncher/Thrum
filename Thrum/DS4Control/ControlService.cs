@@ -1682,7 +1682,7 @@ namespace DS4Windows
                     OutSlotDevice.ReserveStatus.Permanent)
                 {
                     OutputDevice outDevice = EstablishOutDevice(0, slotDevice.PermanentType);
-                    outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, slotDevice.PermanentType);
+                    outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, slotDevice.PermanentType, slotDevice.Index);
                 }
             }
             /*OutSlotDevice slotDevice =
@@ -1739,8 +1739,30 @@ namespace DS4Windows
                 slotDevice.CurrentInputBound == OutSlotDevice.InputBound.Unbound)
             {
                 OutputDevice outDevice = EstablishOutDevice(-1, contType);
-                outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, contType);
+                outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, contType, slotDevice.Index);
             }
+        }
+
+        /// <summary>
+        /// Puts a new device of the same kind into a slot whose device stopped
+        /// working. Returns the slot, or null when there is none or the new
+        /// device could not be created.
+        /// </summary>
+        private OutSlotDevice ReplaceLostSlotDevice(OutSlotDevice slotDevice, OutContType contType)
+        {
+            if (slotDevice == null)
+            {
+                return null;
+            }
+
+            if (slotDevice.OutputDevice is OutputDevice lost)
+            {
+                outputslotMan.DeferredRemoval(lost, -1, outputDevices, true);
+            }
+
+            outputslotMan.DeferredPlugin(EstablishOutDevice(-1, contType), -1, "",
+                outputDevices, contType, slotDevice.Index);
+            return slotDevice.OutputDevice != null ? slotDevice : null;
         }
 
         public void DetachUnboundOutDev(OutSlotDevice slotDevice)
@@ -1765,6 +1787,11 @@ namespace DS4Windows
             if (!getDInputOnly(index))
             {
                 slotDevice = outputslotMan.FindExistUnboundSlotType(contType);
+                if (slotDevice == null && useDInputOnly[index])
+                {
+                    slotDevice = ReplaceLostSlotDevice(
+                        outputslotMan.FindLostUnboundSlotType(contType), contType);
+                }
                 StartupDiag($"PluginOutDev existingSlot index={index} found={slotDevice != null} slot={(slotDevice != null ? slotDevice.Index + 1 : 0)}");
             }
 
@@ -1784,7 +1811,10 @@ namespace DS4Windows
                             OutputDevice tempViiper = EstablishOutDevice(index, contType);
                             outputslotMan.DeferredPlugin(tempViiper, index,
                                 $"{device.DisplayName} [{device.MacAddress}]", outputDevices, contType);
-                            success = true;
+                            // Another controller may have taken the slot found
+                            // above in the meantime. Ask which one it got.
+                            slotDevice = outputslotMan.GetOutSlotDevice(tempViiper);
+                            success = slotDevice != null;
                         }
                         else
                         {
@@ -1793,7 +1823,7 @@ namespace DS4Windows
                     }
                     else
                     {
-                        slotDevice.CurrentInputBound = OutSlotDevice.InputBound.Bound;
+                        slotDevice.BindInput(index, $"{device.DisplayName} [{device.MacAddress}]");
                         outputDevices[index] = slotDevice.OutputDevice;
                         slotDevice.CurrentType = contType;
                         success = true;
@@ -1843,7 +1873,7 @@ namespace DS4Windows
                         }
                         else if (slotDevice.CurrentAttachedStatus == OutSlotDevice.AttachedStatus.Attached)
                         {
-                            slotDevice.CurrentInputBound = OutSlotDevice.InputBound.Unbound;
+                            slotDevice.UnbindInput();
                             dev.ResetState();
                             dev.RemoveFeedbacks();
                         }

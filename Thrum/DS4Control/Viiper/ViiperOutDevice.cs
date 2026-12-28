@@ -572,6 +572,21 @@ namespace DS4Windows
         internal bool IsRuntimeConnected =>
             connected && Volatile.Read(ref deviceStream) != null;
 
+        /// <summary>
+        /// Stopped after a failure, or its backend is not there any more. A
+        /// stream that is just being reopened does not count.
+        /// </summary>
+        internal override bool IsLost
+        {
+            get
+            {
+                ViiperDeviceStream stream = Volatile.Read(ref deviceStream);
+                return !connected || stream == null ||
+                    ViiperBackendInstance.IsStale(
+                        stream.DeviceLifetime.CompareBackend());
+            }
+        }
+
         internal bool SupportsAtomicAudioHaptics =>
             connected && activeStreamSupportsAtomicAudioHaptics;
 

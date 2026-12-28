@@ -1195,7 +1195,7 @@ namespace DS4WinWPF
         {
             DS4Windows.ViiperOutDevice.ShutdownInProgress = true;
             logHolder?.Logger?.Info($"User Session Ending ({e.ReasonSessionEnding})");
-            CleanShutdown();
+            CleanShutdown(budget: ShutdownBudget.SessionEnd);
         }
 
         // SessionEnding runs the shutdown and WPF then raises Exit, which ran it
@@ -1203,8 +1203,10 @@ namespace DS4WinWPF
         // threw, and the crash notice appeared while Windows was signing out.
         private int cleanShutdownStarted;
 
-        private void CleanShutdown(bool exitIfTimedOut = true)
+        private void CleanShutdown(bool exitIfTimedOut = true,
+            ShutdownBudget budget = null)
         {
+            budget ??= ShutdownBudget.AppExit;
             if (runShutdown &&
                 Interlocked.Exchange(ref cleanShutdownStarted, 1) == 0)
             {
@@ -1214,6 +1216,14 @@ namespace DS4WinWPF
                 bool shutdownTimedOut = false;
                 // Phase timings (verbose logging only) for slow sign-outs.
                 Stopwatch shutdownWatch = Stopwatch.StartNew();
+
+                // First, while there is certainly time. This used to come after
+                // the controllers and the backend, which can take longer than
+                // Windows waits at sign-out, so the session's changes were lost.
+                SaveSettingsForShutdown();
+                DS4Windows.ControlService.StartupDiag(
+                    $"Shutdown: settings saved after {shutdownWatch.ElapsedMilliseconds} ms");
+
                 if (rootHub != null)
                 {
                     Task shutdownTask = Task.Run(() =>
@@ -1239,12 +1249,12 @@ namespace DS4WinWPF
                     bool finished;
                     try
                     {
-                        finished = shutdownTask.Wait(TimeSpan.FromSeconds(8));
+                        finished = shutdownTask.Wait(budget.ServiceStop);
                     }
                     catch (AggregateException ex)
                     {
-                        // The rest of the shutdown (backend stop decision, settings
-                        // save, single-instance release, log flush) must still run.
+                        // The rest of the shutdown (backend stop decision,
+                        // single-instance release, log flush) must still run.
                         logHolder?.Logger?.Error(
                             "Stopping the controller service failed during shutdown: " +
                             ex.GetBaseException());
@@ -1276,7 +1286,7 @@ namespace DS4WinWPF
                 // pull the USB-IP peer out from under a device that is still
                 // attached. Skipped entirely when the teardown above timed out,
                 // because then we do not know that it finished.
-                if (!shutdownTimedOut)
+                if (!shutdownTimedOut && budget.StopsBackend)
                 {
                     try
                     {
@@ -1293,14 +1303,6 @@ namespace DS4WinWPF
                 DS4Windows.ControlService.StartupDiag(
                     $"Shutdown: backend handled after {shutdownWatch.ElapsedMilliseconds} ms");
 
-                if (!skipSave)
-                {
-                    DS4Windows.Global.Save();
-                }
-
-                DS4Windows.ControlService.StartupDiag(
-                    $"Shutdown: settings saved after {shutdownWatch.ElapsedMilliseconds} ms");
-
                 // Reset timer
                 DS4Windows.Util.timeEndPeriod(1);
 
@@ -1308,7 +1310,7 @@ namespace DS4WinWPF
                 if (threadComEvent != null)
                 {
                     threadComEvent.Set();  // signal the other instance.
-                    if (testThread != null && !testThread.Join(2000))
+                    if (testThread != null && !testThread.Join(budget.SingleInstanceThread))
                     {
                         shutdownTimedOut = true;
                         logHolder?.Logger?.Warn("Timed out waiting for single-instance worker thread to exit.");
@@ -1336,6 +1338,39 @@ namespace DS4WinWPF
                 {
                     Environment.Exit(0);
                 }
+            }
+        }
+
+        // A failed save must not stop the controllers and virtual pads from
+        // being released.
+        private void SaveSettingsForShutdown()
+        {
+            if (skipSave)
+            {
+                return;
+            }
+
+            try
+            {
+                // A crash can bring us here on another thread.
+                if (Dispatcher.CheckAccess())
+                {
+                    (MainWindow as DS4Forms.MainWindow)?.SavePendingQuickSettings();
+                }
+            }
+            catch (Exception ex)
+            {
+                logHolder?.Logger?.Error(
+                    "Could not save the last quick settings on exit: " + ex);
+            }
+
+            try
+            {
+                DS4Windows.Global.Save();
+            }
+            catch (Exception ex)
+            {
+                logHolder?.Logger?.Error("Could not save settings on exit: " + ex);
             }
         }
 

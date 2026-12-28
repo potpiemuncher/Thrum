@@ -1204,6 +1204,13 @@ Suspend support not enabled.", true);
             FlushOverviewQuickSettings();
         }
 
+        /// <summary>
+        /// Writes quick settings that are still waiting for the save timer. The
+        /// app shutdown calls this before it releases the controllers.
+        /// </summary>
+        internal void SavePendingQuickSettings() =>
+            FlushOverviewQuickSettings(reloadProfile: false);
+
         private void FlushOverviewQuickSettings(int? onlyDeviceIndex = null, bool reloadProfile = true)
         {
             overviewProfileSaveTimer.Stop();

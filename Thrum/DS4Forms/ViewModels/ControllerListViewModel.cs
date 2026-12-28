@@ -566,7 +566,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             {
                 if (device != null)
                 {
-                    device.HaltReportingRunAction(() =>
+                    device.RunWithReportingPaused(() =>
                     {
                         Global.LoadProfile(devIndex, true, App.rootHub);
                     });
@@ -686,7 +686,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             // Run profile loading in Task. Need to still wait for Task to finish
             Task.Run(() =>
             {
-                device.HaltReportingRunAction(() =>
+                device.RunWithReportingPaused(() =>
                 {
                     Global.LoadProfile(devIndex, false, App.rootHub);
                 });

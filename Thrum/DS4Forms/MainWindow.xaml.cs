@@ -1236,7 +1236,7 @@ Suspend support not enabled.", true);
                     if (reloadProfile)
                     {
                         DS4Device tempDevice = App.rootHub.DS4Controllers[deviceIndex];
-                        tempDevice?.HaltReportingRunAction(() =>
+                        tempDevice?.RunWithReportingPaused(() =>
                             Global.LoadTempProfile(deviceIndex, profileName, false, App.rootHub));
                     }
 
@@ -1261,7 +1261,7 @@ Suspend support not enabled.", true);
                         DS4Device device = App.rootHub.DS4Controllers[deviceIndex];
                         if (device != null)
                         {
-                            device.HaltReportingRunAction(() =>
+                            device.RunWithReportingPaused(() =>
                                 Global.LoadProfile(deviceIndex, false, App.rootHub));
                         }
                     }
@@ -1811,7 +1811,7 @@ Suspend support not enabled.", true);
                                                 DS4Device device = conLvViewModel.ControllerCol[tdevice].Device;
                                                 if (device != null)
                                                 {
-                                                    device.HaltReportingRunAction(() =>
+                                                    device.RunWithReportingPaused(() =>
                                                     {
                                                         Global.LoadTempProfile(tdevice, strData[2], true, Program.rootHub);
                                                     });
@@ -3178,7 +3178,7 @@ Suspend support not enabled.", true);
                             if (device != null && !Global.useTempProfile[deviceIndex] &&
                                 string.Equals(Global.ProfilePath[deviceIndex], basename, StringComparison.OrdinalIgnoreCase))
                             {
-                                device.HaltReportingRunAction(() =>
+                                device.RunWithReportingPaused(() =>
                                     Global.LoadProfile(deviceIndex, false, App.rootHub));
                             }
                         }

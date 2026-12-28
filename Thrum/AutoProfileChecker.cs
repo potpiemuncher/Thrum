@@ -159,7 +159,7 @@ namespace DS4WinWPF
                                 {
                                     // Wait for controller to be in a wait period
                                     int tempInd = j;
-                                    device.HaltReportingRunAction(() =>
+                                    device.RunWithReportingPaused(() =>
                                     {
                                         Global.LoadTempProfile(tempInd, tempname, true, Program.rootHub); // j is controller index, i is filename
                                                                                                             // if (LaunchProgram[j] != string.Empty) Process.Start(LaunchProgram[j]);
@@ -228,7 +228,7 @@ namespace DS4WinWPF
                                 {
                                     // Wait for controller to be in a wait period
                                     int tempInd = j;
-                                    device.HaltReportingRunAction(() =>
+                                    device.RunWithReportingPaused(() =>
                                     {
                                         Global.LoadProfile(tempInd, false, Program.rootHub);
                                     });

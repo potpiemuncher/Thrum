@@ -1992,7 +1992,7 @@ namespace DS4WinWPF.DS4Forms
                     : null;
                 if (device != null)
                 {
-                    device.HaltReportingRunAction(() => { Global.LoadProfile(deviceNum, false, App.rootHub); });
+                    device.RunWithReportingPaused(() => { Global.LoadProfile(deviceNum, false, App.rootHub); });
                 }
                 else
                 {

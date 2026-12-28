@@ -3260,9 +3260,10 @@ namespace DS4Windows
             return m_Config.Save();
         }
 
-        public static void SaveProfile(int device, string proName)
+        /// <returns>False when the file could not be written.</returns>
+        public static bool SaveProfile(int device, string proName)
         {
-            m_Config.SaveProfileNew(device, proName);
+            return m_Config.SaveProfileNew(device, proName);
             //m_Config.SaveProfile(device, proName);
         }
 

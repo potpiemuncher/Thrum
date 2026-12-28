@@ -81,13 +81,18 @@ namespace DS4WinWPF
             }
         }
 
-        public void SaveProfile(int deviceNum)
+        /// <returns>False when the profile has no name or could not be
+        /// written.</returns>
+        public bool SaveProfile(int deviceNum)
         {
-            if (!string.IsNullOrWhiteSpace(name))
+            if (string.IsNullOrWhiteSpace(name))
             {
-                DS4Windows.Global.SaveProfile(deviceNum, name);
-                DS4Windows.Global.CacheExtraProfileInfo(deviceNum);
+                return false;
             }
+
+            bool saved = DS4Windows.Global.SaveProfile(deviceNum, name);
+            DS4Windows.Global.CacheExtraProfileInfo(deviceNum);
+            return saved;
         }
 
         public void FireSaved()

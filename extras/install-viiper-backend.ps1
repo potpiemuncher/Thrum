@@ -242,8 +242,11 @@ function Test-UsbipAttachedSinceBoot {
 
         $hubs = @()
         foreach ($controller in $controllers) {
+            # Stop, here and below: a property that cannot be read must end in
+            # "unknown". One that a device does not have is no error, it comes
+            # back without data.
             $children = Get-PnpDeviceProperty -InstanceId $controller.InstanceId `
-                -KeyName DEVPKEY_Device_Children -ErrorAction SilentlyContinue
+                -KeyName DEVPKEY_Device_Children -ErrorAction Stop
             if ($children -and $children.Data) { $hubs += @($children.Data) }
         }
         if ($hubs.Count -eq 0) {
@@ -254,6 +257,7 @@ function Test-UsbipAttachedSinceBoot {
             return "unknown"
         }
 
+        $answer = "no"
         $candidates = @($allDevices | Where-Object {
             $_.InstanceId -like 'USB\*' -and
             $_.InstanceId -notlike 'USB\ROOT_HUB*' -and
@@ -262,18 +266,20 @@ function Test-UsbipAttachedSinceBoot {
         foreach ($device in $candidates) {
             $arrival = (Get-PnpDeviceProperty -InstanceId $device.InstanceId `
                 -KeyName DEVPKEY_Device_LastArrivalDate `
-                -ErrorAction SilentlyContinue).Data
+                -ErrorAction Stop).Data
             if (-not $arrival -or $arrival -le $sessionStart) { continue }
 
             $parents = @((Get-PnpDeviceProperty -InstanceId $device.InstanceId `
                 -KeyName DEVPKEY_Device_Parent, DEVPKEY_Device_LastKnownParent `
-                -ErrorAction SilentlyContinue).Data)
+                -ErrorAction Stop).Data | Where-Object { $_ })
             if ($parents | Where-Object { $hubs -contains $_ }) {
                 return "yes"
             }
+            # It arrived in this session and nothing says where.
+            if ($parents.Count -eq 0) { $answer = "unknown" }
         }
 
-        return "no"
+        return $answer
     }
     catch {
         Write-SetupLog (

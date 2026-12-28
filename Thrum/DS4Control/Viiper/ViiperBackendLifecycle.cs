@@ -770,7 +770,15 @@ namespace DS4Windows
 
                 BusListResponse buses = JsonSerializer.Deserialize<BusListResponse>(
                     busesRaw, JsonOptions);
-                uint[] busIds = buses?.Buses ?? Array.Empty<uint>();
+                if (buses?.Buses == null)
+                {
+                    // The backend always sends the list, empty or not. Without
+                    // it nothing is known, which is not "nothing registered".
+                    return ViiperBackendCensus.Failed(
+                        "the answer to bus/list has no list of buses");
+                }
+
+                uint[] busIds = buses.Buses;
 
                 List<ViiperCensusDevice> devices = new List<ViiperCensusDevice>();
                 foreach (uint busId in busIds)
@@ -803,7 +811,9 @@ namespace DS4Windows
                         JsonSerializer.Deserialize<DevicesListResponse>(devicesRaw, JsonOptions);
                     if (listed?.Devices == null)
                     {
-                        continue;
+                        return ViiperBackendCensus.Failed(string.Format(
+                            CultureInfo.InvariantCulture,
+                            "the answer to bus/{0}/list has no list of devices", busId));
                     }
 
                     foreach (CensusDeviceDto device in listed.Devices)

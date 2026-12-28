@@ -27,6 +27,8 @@ namespace DS4Windows
         private readonly AutomaticGameAudioDetector automaticDetector;
         private readonly object sessionLock = new();
         private readonly ManualResetEvent stopped = new(false);
+        private readonly LastUserCleanup stoppedCleanup;
+        private int stoppedReleased;
         private ProcessCaptureSession session;
         private Thread monitorThread;
         private int currentProcessId;
@@ -43,6 +45,7 @@ namespace DS4Windows
 
             fixedProcessId = processId;
             WaveFormat = new WaveFormat(CaptureSampleRate, 16, 2);
+            stoppedCleanup = new LastUserCleanup(stopped.Dispose);
         }
 
         private ProcessLoopbackWaveCapture(int automaticSlot,
@@ -58,6 +61,7 @@ namespace DS4Windows
                 new AudioHapticsProfileSettings()).Clone();
             automaticDetector = new AutomaticGameAudioDetector();
             WaveFormat = new WaveFormat(CaptureSampleRate, 16, 2);
+            stoppedCleanup = new LastUserCleanup(stopped.Dispose);
         }
 
         /// <summary>
@@ -112,7 +116,16 @@ namespace DS4Windows
                     Name = $"DS4W automatic game audio {automaticSlot + 1}",
                     Priority = ThreadPriority.AboveNormal,
                 };
-                monitorThread.Start();
+                stoppedCleanup.AddUser();
+                try
+                {
+                    monitorThread.Start();
+                }
+                catch
+                {
+                    stoppedCleanup.Release();
+                    throw;
+                }
             }
             else
             {
@@ -153,7 +166,12 @@ namespace DS4Windows
         public void Dispose()
         {
             StopRecording();
-            stopped.Dispose();
+            // The monitor thread can outlast StopRecording's bounded wait and
+            // still wait on this event; the last of the two disposes it.
+            if (Interlocked.Exchange(ref stoppedReleased, 1) == 0)
+            {
+                stoppedCleanup.Release();
+            }
         }
 
         public static string BuildEndpointId(int processId) =>
@@ -379,16 +397,20 @@ namespace DS4Windows
             }
             catch (Exception exception)
             {
-                // Dispose waits only 1.2 s for this thread and then disposes
-                // what it uses, so a slow detection pass can fail afterwards.
-                // The old "when (not disposed)" filter let that exception
-                // escape the thread and end the whole process; after Dispose
-                // it is expected teardown and is dropped.
+                // Dispose waits only 1.2 s for this thread, so a slow
+                // detection pass can fail afterwards. The old "when (not
+                // disposed)" filter let that exception escape the thread and
+                // end the whole process; after Dispose it is expected teardown
+                // and is dropped.
                 if (Volatile.Read(ref disposed) == 0)
                 {
                     RecordingStopped?.Invoke(this,
                         new StoppedEventArgs(exception));
                 }
+            }
+            finally
+            {
+                stoppedCleanup.Release();
             }
         }
 
@@ -536,6 +558,7 @@ namespace DS4Windows
                 EventResetMode.AutoReset);
             private readonly ManualResetEvent stopped = new(false);
             private readonly Thread captureThread;
+            private readonly LastUserCleanup cleanup;
             private readonly WaveFormat waveFormat;
             private readonly Action<byte[], int> dataAvailable;
             private readonly Action<int, Exception> recordingStopped;
@@ -559,6 +582,7 @@ namespace DS4Windows
                 audioClient.SetEventHandle(
                     captureEvent.SafeWaitHandle.DangerousGetHandle());
                 captureClient = audioClient.AudioCaptureClient;
+                cleanup = new LastUserCleanup(ReleaseResources);
                 captureThread = new Thread(CaptureLoop)
                 {
                     IsBackground = true,
@@ -571,7 +595,16 @@ namespace DS4Windows
 
             public void Start()
             {
-                captureThread.Start();
+                cleanup.AddUser();
+                try
+                {
+                    captureThread.Start();
+                }
+                catch
+                {
+                    cleanup.Release();
+                    throw;
+                }
                 audioClient.Start();
             }
 
@@ -591,8 +624,7 @@ namespace DS4Windows
                 catch (Exception exception)
                 {
                     // Same rule as the monitor loop: an exception after
-                    // Dispose (bounded join, then the client and handles are
-                    // disposed) must not escape the thread and end the app.
+                    // Dispose must not escape the thread and end the app.
                     if (Volatile.Read(ref disposed) == 0)
                     {
                         stoppedWith = exception;
@@ -600,9 +632,16 @@ namespace DS4Windows
                 }
                 finally
                 {
-                    if (Volatile.Read(ref disposed) == 0)
+                    try
                     {
-                        recordingStopped?.Invoke(ProcessId, stoppedWith);
+                        if (Volatile.Read(ref disposed) == 0)
+                        {
+                            recordingStopped?.Invoke(ProcessId, stoppedWith);
+                        }
+                    }
+                    finally
+                    {
+                        cleanup.Release();
                     }
                 }
             }
@@ -645,6 +684,15 @@ namespace DS4Windows
                 if (captureThread.IsAlive &&
                     !ReferenceEquals(Thread.CurrentThread, captureThread))
                     captureThread.Join(1200);
+                // A callback that waits for the lock its caller of Dispose
+                // holds outlasts the join. Freeing the capture client then
+                // would pull it away from the ReleaseBuffer call that follows,
+                // so the capture thread frees everything when it is the last.
+                cleanup.Release();
+            }
+
+            private void ReleaseResources()
+            {
                 captureClient.Dispose();
                 audioClient.Dispose();
                 captureEvent.Dispose();

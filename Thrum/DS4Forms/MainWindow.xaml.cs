@@ -3629,6 +3629,12 @@ Suspend support not enabled.", true);
                 {
                     Width = oldSize.Width;
                     Height = oldSize.Height;
+                    preserveSize = true;
+                }
+
+                if (editor != null)
+                {
+                    profDockPanel.Children.Remove(editor);
                 }
 
                 editor = null;

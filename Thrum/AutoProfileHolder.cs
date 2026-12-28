@@ -142,6 +142,8 @@ namespace DS4WinWPF
             catch (Exception e) when (e is UnauthorizedAccessException || e is IOException)
             {
                 saved = false;
+                DS4Windows.AppLogger.LogToGui(
+                    $"Could not save the Auto Profiles rules: {e.Message}", true);
             }
 
             return saved;

@@ -3383,7 +3383,6 @@ namespace DS4Windows
                 // connected is read again after recovery: a Stop that raced it
                 // is not a failure worth a warning.
                 string why = DescribeStreamError(ex);
-                //
                 // Without a reader the device is of no use, so it fails here
                 // rather than at some later write.
                 if (connected &&

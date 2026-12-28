@@ -930,6 +930,37 @@ namespace DS4Windows
             Task.Run(() => RunProfileSwitchRequests(device, ctrl));
         }
 
+        private static readonly HashSet<string> missingProfilesReported =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Checks that a profile a special action wants to load is there. Loading
+        /// one that is not reset every binding and unplugged the virtual
+        /// controller. A missing name is reported once, not on every press.
+        /// </summary>
+        private static bool CheckActionProfile(string profileName, string message)
+        {
+            bool exists = Global.ProfileFileExists(profileName);
+            bool report;
+            lock (missingProfilesReported)
+            {
+                if (exists)
+                {
+                    missingProfilesReported.Remove(profileName);
+                    return true;
+                }
+
+                report = missingProfilesReported.Add(profileName ?? string.Empty);
+            }
+
+            if (report)
+            {
+                AppLogger.LogToGui(message, true);
+            }
+
+            return false;
+        }
+
         private static void RunProfileSwitchRequests(int device, ControlService ctrl)
         {
             while (true)
@@ -954,6 +985,15 @@ namespace DS4Windows
                     profileName = request.ProfileName;
                     afterLoad = request.AfterLoad;
                     request.AfterLoad = null;
+                }
+
+                // The file can go away between the press and the load, and an
+                // unload trigger goes back to a profile nobody has checked yet.
+                string wanted = tempProfile ? profileName : Global.ProfilePath[device];
+                if (!CheckActionProfile(wanted,
+                    $"Controller {device + 1}: the profile \"{wanted}\" no longer exists, so the current profile stays in use. Choose another profile for this controller."))
+                {
+                    continue;
                 }
 
                 bool loaded = false;
@@ -4541,6 +4581,12 @@ namespace DS4Windows
                                 if (!actionDone[index].dev[device] && (!useTempProfile[device] || untriggeraction[device] == null || untriggeraction[device].typeID != SpecialAction.ActionTypeId.Profile))
                                 {
                                     actionDone[index].dev[device] = true;
+                                    if (!CheckActionProfile(action.details,
+                                        $"The special action \"{action.name}\" loads the profile \"{action.details}\", which no longer exists, so nothing was changed. Choose another profile for this action."))
+                                    {
+                                        continue;
+                                    }
+
                                     // If Loadprofile special action doesn't have untrigger keys or automatic untrigger option is not set then don't set untrigger status. This way the new loaded profile allows yet another loadProfile action key event.
                                     if (action.uTrigger.Count > 0 || action.automaticUntrigger)
                                     {
@@ -4578,10 +4624,14 @@ namespace DS4Windows
                                     string prolog = string.Format(DS4WinWPF.Properties.Resources.UsingProfile,
                                         (device + 1).ToString(), action.details, $"{d.Battery}");
 
-                                    AppLogger.LogToGui(prolog, false);
-                                    if (Global.ProfileChangedNotification) AppLogger.LogToTray(prolog);
                                     RequestProfileSwitch(device, action.details, true, true, ctrl, loaded =>
                                     {
+                                        if (loaded)
+                                        {
+                                            AppLogger.LogToGui(prolog, false);
+                                            if (Global.ProfileChangedNotification) AppLogger.LogToTray(prolog);
+                                        }
+
                                         if (loaded && action.uTrigger.Count == 0 && !action.automaticUntrigger)
                                         {
                                             // If the new profile has any actions with the same action key (controls) than this action
@@ -5018,12 +5068,12 @@ namespace DS4Windows
                                 if (dcs.actionType != DS4ControlSettings.ActionType.Default)
                                 {
                                     if (dcs.actionType == DS4ControlSettings.ActionType.Key)
-                                        outputKBMHandler.PerformKeyRelease((ushort)dcs.action.actionKey);
+                                        outputKBMHandler.PerformKeyRelease(outputKBMMapping.GetRealEventKey((uint)dcs.action.actionKey));
                                     else if (dcs.actionType == DS4ControlSettings.ActionType.Macro)
                                     {
                                         int[] keys = dcs.action.actionMacro;
                                         for (int j = 0, keysLen = keys.Length; j < keysLen; j++)
-                                            outputKBMHandler.PerformKeyRelease((ushort)keys[j]);
+                                            outputKBMHandler.PerformKeyRelease(outputKBMMapping.GetRealEventKey((uint)keys[j]));
                                     }
                                 }
                             }
@@ -5033,14 +5083,17 @@ namespace DS4Windows
                             string prolog = string.Format(DS4WinWPF.Properties.Resources.UsingProfile,
                                 (device + 1).ToString(), (profileName == string.Empty ? ProfilePath[device] : profileName), $"{d.Battery}");
 
-                            AppLogger.LogToGui(prolog, false);
+                            Action<bool> announce = loaded =>
+                            {
+                                if (loaded) AppLogger.LogToGui(prolog, false);
+                            };
 
                             untriggeraction[device] = null;
 
                             if (profileName == string.Empty)
-                                RequestProfileSwitch(device, string.Empty, false, false, ctrl); // Previous profile was a regular default profile of a controller
+                                RequestProfileSwitch(device, string.Empty, false, false, ctrl, announce); // Previous profile was a regular default profile of a controller
                             else
-                                RequestProfileSwitch(device, profileName, true, true, ctrl); // Previous profile was a temporary profile, so re-load it as a temp profile
+                                RequestProfileSwitch(device, profileName, true, true, ctrl, announce); // Previous profile was a temporary profile, so re-load it as a temp profile
                         }
                     }
                 }

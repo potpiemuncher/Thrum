@@ -301,6 +301,166 @@ namespace DS4WindowsTests
             Assert.AreEqual(7, Mapping.untriggerindex[pad.Slot],
                 "a profile that is still waiting for its own unload trigger");
         }
+
+        [TestMethod]
+        public void ProfileActionNamingAMissingProfileChangesNothing()
+        {
+            using var output = new RecordingOutput();
+            using var files = new ProfileFolder();
+            using var pad = new MappedPad(5) { Service = files.Service(5) };
+            pad.BindKey(DS4Controls.Square, KeyA, DS4KeyType.None);
+            SpecialAction action = new SpecialAction("load", "Cross", "Profile", "Gone");
+            action.uTrigger.Add(DS4Controls.Circle);
+            action.ucontrols = "Circle";
+            pad.AddAction(action);
+
+            for (int i = 0; i < 3; i++)
+            {
+                pad.Hold(3, state => state.Cross = true);
+                pad.Hold(3);
+            }
+
+            Thread.Sleep(200);
+            Assert.AreEqual(1, files.Log.Count, string.Join("\n", files.Log));
+            StringAssert.Contains(files.Log.Single(), "\"Gone\", which no longer exists");
+            Assert.IsNull(Mapping.untriggeraction[pad.Slot]);
+            Assert.IsFalse(Global.useTempProfile[pad.Slot]);
+
+            pad.Hold(1, state => state.Square = true);
+            CollectionAssert.AreEqual(new[] { "down 65" }, output.Kbm.Events,
+                "the bindings of the current profile are still there");
+        }
+
+        [TestMethod]
+        public void ProfileActionAnnouncesAProfileThatLoaded()
+        {
+            using var output = new RecordingOutput();
+            using var files = new ProfileFolder();
+            using var pad = new MappedPad(5) { Service = files.Service(5) };
+            Assert.IsTrue(Global.SaveProfile(pad.Slot, "Good"));
+            pad.AddAction(new SpecialAction("good", "Cross", "Profile", "Good"));
+
+            pad.Hold(1, state => state.Cross = true);
+            Assert.IsTrue(SpinWait.SpinUntil(() => files.Log.Any(
+                line => line.Contains("is using Profile \"Good\"")), 5000),
+                string.Join("\n", files.Log));
+            Assert.IsTrue(Global.useTempProfile[pad.Slot]);
+        }
+
+        [TestMethod]
+        public void ProfileActionDoesNotAnnounceAProfileThatCannotBeRead()
+        {
+            using var output = new RecordingOutput();
+            using var files = new ProfileFolder();
+            using var pad = new MappedPad(5) { Service = files.Service(5) };
+            File.WriteAllText(files.PathOf("Broken"), "this is not a profile");
+            pad.AddAction(new SpecialAction("broken", "Cross", "Profile", "Broken"));
+
+            pad.Hold(1, state => state.Cross = true);
+            Assert.IsTrue(SpinWait.SpinUntil(() => files.Log.Count > 0, 5000));
+            Thread.Sleep(200);
+            Assert.IsFalse(files.Log.Any(line => line.Contains("is using Profile")),
+                string.Join("\n", files.Log));
+            Assert.IsFalse(Global.useTempProfile[pad.Slot]);
+        }
+
+        [TestMethod]
+        public void UnloadingToAMissingProfileKeepsTheCurrentOne()
+        {
+            using var output = new RecordingOutput();
+            using var files = new ProfileFolder();
+            using var pad = new MappedPad(5) { Service = files.Service(5) };
+            pad.BindKey(DS4Controls.Square, KeyA, DS4KeyType.None);
+            SpecialAction action = new SpecialAction("load", "Cross", "Profile", "Current");
+            action.uTrigger.Add(DS4Controls.Circle);
+            action.ucontrols = "Circle";
+            action.prevProfileName = string.Empty;
+            pad.AddAction(action);
+            Global.ProfilePath[pad.Slot] = "Deleted";
+            Global.useTempProfile[pad.Slot] = true;
+            Mapping.untriggeraction[pad.Slot] = action;
+            Mapping.untriggerindex[pad.Slot] =
+                Global.store.profileActionIndexDict[pad.Slot][action.name];
+
+            pad.Hold(1, state => state.Circle = true);
+            Assert.IsTrue(SpinWait.SpinUntil(() => files.Log.Count > 0, 5000));
+            Thread.Sleep(200);
+            StringAssert.Contains(files.Log.Single(), "\"Deleted\" no longer exists");
+            Assert.IsTrue(Global.useTempProfile[pad.Slot]);
+
+            pad.Hold(1, state => state.Square = true);
+            CollectionAssert.AreEqual(new[] { "down 65" }, output.Kbm.Events);
+        }
+
+        /// <summary>
+        /// A temporary settings folder, the log lines written meanwhile, and a
+        /// service object without any driver or device behind it.
+        /// </summary>
+        private sealed class ProfileFolder : IDisposable
+        {
+            private readonly string savedAppData = Global.appdatapath;
+            private readonly string root = Path.Combine(Path.GetTempPath(),
+                "thrum-mappingfix-" + Guid.NewGuid().ToString("N"));
+            private readonly List<string> log = new List<string>();
+            private string savedProfile;
+            private int slot;
+
+            public IReadOnlyList<string> Log
+            {
+                get { lock (log) { return log.ToArray(); } }
+            }
+
+            public ProfileFolder()
+            {
+                Directory.CreateDirectory(Path.Combine(root, "Profiles"));
+                Global.appdatapath = root;
+                AppLogger.GuiLog += OnLog;
+            }
+
+            private void OnLog(object sender, DebugEventArgs e)
+            {
+                lock (log)
+                {
+                    log.Add(e.Data);
+                }
+            }
+
+            public string PathOf(string profile) =>
+                Path.Combine(root, "Profiles", profile + ".xml");
+
+            public ControlService Service(int padSlot)
+            {
+                slot = padSlot;
+                savedProfile = Global.ProfilePath[slot];
+
+                var device = (DS4Device)RuntimeHelpers.GetUninitializedObject(typeof(DS4Device));
+                GC.SuppressFinalize(device);
+                typeof(DS4Device).GetField("readWaitEv",
+                    BindingFlags.NonPublic | BindingFlags.Instance)
+                    .SetValue(device, new ManualResetEventSlim(true));
+
+                var service = (ControlService)RuntimeHelpers.GetUninitializedObject(
+                    typeof(ControlService));
+                GC.SuppressFinalize(service);
+                service.DS4Controllers = new DS4Device[Global.MAX_DS4_CONTROLLER_COUNT];
+                service.DS4Controllers[slot] = device;
+                service.touchPad = new Mouse[Global.MAX_DS4_CONTROLLER_COUNT];
+                service.outputDevices = new OutputDevice[Global.MAX_DS4_CONTROLLER_COUNT];
+                service.touchreleased = new bool[Global.MAX_DS4_CONTROLLER_COUNT];
+                return service;
+            }
+
+            public void Dispose()
+            {
+                AppLogger.GuiLog -= OnLog;
+                Global.appdatapath = savedAppData;
+                Global.ProfilePath[slot] = savedProfile;
+                Global.useTempProfile[slot] = false;
+                Global.tempprofilename[slot] = string.Empty;
+                Global.store.ResetProfile(slot);
+                try { Directory.Delete(root, true); } catch (IOException) { }
+            }
+        }
     }
 
     /// <summary>

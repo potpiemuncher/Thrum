@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -17,105 +16,43 @@ namespace DS4Windows
             new Guid("2a737441-1930-4402-8d77-b2bebba308a3");
         private static readonly Guid UsbSelectiveSuspendSetting =
             new Guid("48e6b7a6-50f5-4782-a5d4-53bb8f07e226");
-        private const uint Disabled = 0;
         private const uint ErrorSuccess = 0;
         private static int changedLogWritten;
         private static int failureLogWritten;
 
-        // The values this app replaced, per power plan, so they can be put
-        // back. The setting used to stay disabled for good, on battery too,
-        // for every USB device.
-        private static readonly object originalsLock = new object();
-        private static readonly Dictionary<Guid, (uint Ac, uint Dc)> originals =
-            new Dictionary<Guid, (uint Ac, uint Dc)>();
+        // Remembers the values this app replaced, per power plan, so they can
+        // be put back. The setting used to stay disabled for good, on battery
+        // too, for every USB device.
+        private static readonly UsbSelectiveSuspendOverride suspendOverride =
+            new UsbSelectiveSuspendOverride(new WindowsPowerPlan());
 
-        internal static bool EnsureDisabledForActivePowerScheme()
+        /// <param name="stillWanted">Asked before anything is written; false
+        /// when the start this belongs to was cancelled.</param>
+        internal static bool EnsureDisabledForActivePowerScheme(
+            Func<bool> stillWanted = null)
         {
-            IntPtr schemePointer = IntPtr.Zero;
             try
             {
-                uint result = PowerGetActiveScheme(IntPtr.Zero,
-                    out schemePointer);
-                if (result != ErrorSuccess || schemePointer == IntPtr.Zero)
+                bool applied = suspendOverride.Apply(stillWanted,
+                    out bool changed, out string failure);
+                if (failure != null)
                 {
-                    LogFailure($"PowerGetActiveScheme returned {result}");
-                    return false;
+                    LogFailure(failure);
                 }
-
-                Guid scheme = Marshal.PtrToStructure<Guid>(schemePointer);
-                Guid subgroup = UsbSettingsSubgroup;
-                Guid setting = UsbSelectiveSuspendSetting;
-                result = PowerReadACValueIndex(IntPtr.Zero, ref scheme,
-                    ref subgroup, ref setting, out uint acValue);
-                if (result != ErrorSuccess)
-                {
-                    LogFailure($"PowerReadACValueIndex returned {result}");
-                    return false;
-                }
-
-                result = PowerReadDCValueIndex(IntPtr.Zero, ref scheme,
-                    ref subgroup, ref setting, out uint dcValue);
-                if (result != ErrorSuccess)
-                {
-                    LogFailure($"PowerReadDCValueIndex returned {result}");
-                    return false;
-                }
-
-                if (!ShouldApply(acValue, dcValue))
-                {
-                    return true;
-                }
-
-                result = PowerWriteACValueIndex(IntPtr.Zero, ref scheme,
-                    ref subgroup, ref setting, Disabled);
-                if (result != ErrorSuccess)
-                {
-                    LogFailure($"PowerWriteACValueIndex returned {result}");
-                    return false;
-                }
-
-                result = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme,
-                    ref subgroup, ref setting, Disabled);
-                if (result != ErrorSuccess)
-                {
-                    LogFailure($"PowerWriteDCValueIndex returned {result}");
-                    return false;
-                }
-
-                lock (originalsLock)
-                {
-                    if (!originals.ContainsKey(scheme))
-                    {
-                        originals[scheme] = (acValue, dcValue);
-                    }
-                }
-
-                result = PowerSetActiveScheme(IntPtr.Zero, ref scheme);
-                if (result != ErrorSuccess)
-                {
-                    LogFailure($"PowerSetActiveScheme returned {result}");
-                    return false;
-                }
-
-                if (Interlocked.Exchange(ref changedLogWritten, 1) == 0)
+                else if (changed &&
+                    Interlocked.Exchange(ref changedLogWritten, 1) == 0)
                 {
                     AppLogger.LogToGui(
                         "Turned off USB selective suspend in the active power plan while DualShock 4 Bluetooth audio plays. It is turned back on when the audio stops.",
                         false);
                 }
-                return true;
+
+                return applied;
             }
             catch (Exception ex)
             {
                 LogFailure(ex.Message);
                 return false;
-            }
-            finally
-            {
-                if (schemePointer != IntPtr.Zero)
-                {
-                    LocalFree(schemePointer);
-                }
             }
         }
 
@@ -124,51 +61,21 @@ namespace DS4Windows
         /// when no DualShock 4 audio lane is running any more and when the
         /// service stops. A crash leaves the setting off, as before.
         /// </summary>
-        internal static void RestoreIfChanged()
+        internal static void RestoreIfChanged(Func<bool> idle = null)
         {
-            KeyValuePair<Guid, (uint Ac, uint Dc)>[] toRestore;
-            lock (originalsLock)
-            {
-                if (originals.Count == 0)
-                {
-                    return;
-                }
-
-                toRestore = new KeyValuePair<Guid, (uint Ac, uint Dc)>[originals.Count];
-                ((ICollection<KeyValuePair<Guid, (uint Ac, uint Dc)>>)originals).CopyTo(toRestore, 0);
-                originals.Clear();
-            }
-
-            IntPtr activePointer = IntPtr.Zero;
             try
             {
-                Guid active = Guid.Empty;
-                if (PowerGetActiveScheme(IntPtr.Zero, out activePointer) == ErrorSuccess &&
-                    activePointer != IntPtr.Zero)
+                uint error = suspendOverride.Restore(idle, out bool restored);
+                if (restored)
                 {
-                    active = Marshal.PtrToStructure<Guid>(activePointer);
+                    Interlocked.Exchange(ref changedLogWritten, 0);
                 }
 
-                foreach (KeyValuePair<Guid, (uint Ac, uint Dc)> entry in toRestore)
+                if (error != ErrorSuccess)
                 {
-                    Guid scheme = entry.Key;
-                    Guid subgroup = UsbSettingsSubgroup;
-                    Guid setting = UsbSelectiveSuspendSetting;
-                    uint acResult = PowerWriteACValueIndex(IntPtr.Zero, ref scheme,
-                        ref subgroup, ref setting, entry.Value.Ac);
-                    uint dcResult = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme,
-                        ref subgroup, ref setting, entry.Value.Dc);
-                    if (scheme == active)
-                    {
-                        PowerSetActiveScheme(IntPtr.Zero, ref scheme);
-                    }
-
-                    if (acResult != ErrorSuccess || dcResult != ErrorSuccess)
-                    {
-                        AppLogger.LogToGui(
-                            $"Could not turn USB selective suspend back on in the power plan (error {(acResult != ErrorSuccess ? acResult : dcResult)}). It can be turned on again in Power Options > USB settings.",
-                            true);
-                    }
+                    AppLogger.LogToGui(
+                        $"Could not turn USB selective suspend back on in the power plan (error {error}). It can be turned on again in Power Options > USB settings.",
+                        true);
                 }
             }
             catch (Exception ex)
@@ -177,20 +84,61 @@ namespace DS4Windows
                     $"Could not turn USB selective suspend back on in the power plan ({ex.Message}). It can be turned on again in Power Options > USB settings.",
                     true);
             }
-            finally
-            {
-                if (activePointer != IntPtr.Zero)
-                {
-                    LocalFree(activePointer);
-                }
-
-                Interlocked.Exchange(ref changedLogWritten, 0);
-            }
         }
 
-        internal static bool ShouldApply(uint acValue, uint dcValue)
+        internal static bool ShouldApply(uint acValue, uint dcValue) =>
+            UsbSelectiveSuspendOverride.ShouldApply(acValue, dcValue);
+
+        private sealed class WindowsPowerPlan : IUsbSelectiveSuspendPlan
         {
-            return acValue != Disabled || dcValue != Disabled;
+            public uint GetActiveScheme(out Guid scheme)
+            {
+                scheme = Guid.Empty;
+                IntPtr pointer = IntPtr.Zero;
+                try
+                {
+                    uint result = PowerGetActiveScheme(IntPtr.Zero, out pointer);
+                    if (result == ErrorSuccess && pointer != IntPtr.Zero)
+                    {
+                        scheme = Marshal.PtrToStructure<Guid>(pointer);
+                        return ErrorSuccess;
+                    }
+
+                    return result != ErrorSuccess ? result : 1u;
+                }
+                finally
+                {
+                    if (pointer != IntPtr.Zero)
+                    {
+                        LocalFree(pointer);
+                    }
+                }
+            }
+
+            public uint Read(Guid scheme, bool onBattery, out uint value)
+            {
+                Guid subgroup = UsbSettingsSubgroup;
+                Guid setting = UsbSelectiveSuspendSetting;
+                return onBattery
+                    ? PowerReadDCValueIndex(IntPtr.Zero, ref scheme,
+                        ref subgroup, ref setting, out value)
+                    : PowerReadACValueIndex(IntPtr.Zero, ref scheme,
+                        ref subgroup, ref setting, out value);
+            }
+
+            public uint Write(Guid scheme, bool onBattery, uint value)
+            {
+                Guid subgroup = UsbSettingsSubgroup;
+                Guid setting = UsbSelectiveSuspendSetting;
+                return onBattery
+                    ? PowerWriteDCValueIndex(IntPtr.Zero, ref scheme,
+                        ref subgroup, ref setting, value)
+                    : PowerWriteACValueIndex(IntPtr.Zero, ref scheme,
+                        ref subgroup, ref setting, value);
+            }
+
+            public uint Activate(Guid scheme) =>
+                PowerSetActiveScheme(IntPtr.Zero, ref scheme);
         }
 
         private static void LogFailure(string reason)

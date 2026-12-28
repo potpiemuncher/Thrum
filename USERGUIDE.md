@@ -173,10 +173,11 @@ lane. Its settings are saved in the selected controller's active profile.
 selected app as a fallback. For an app-session source, **Play app through
 controller** can also send that app to the controller speaker or AUX headset.
 
-The important status is the output status, not only the moving input meter. If it
-says **Capturing, but not reaching the controller**, read the reason shown beside
-the source. Direct Bluetooth haptics serves the Windows mix and render endpoints;
-an app session or controller-audio source needs a virtual output path.
+The important status is the output status, not only the moving input meter.
+**Active over Bluetooth** or **Active over wired USB** means the vibration goes
+to the controller. Every source works both ways and none needs a virtual
+controller, except the emulated controller-audio endpoint, which is part of one.
+A gain of 0% turns the vibration off.
 
 For transport details and controller-speaker setup, see
 [DualSense Bluetooth Audio and Haptics](docs/dualsense-bluetooth-audio-haptics.md).

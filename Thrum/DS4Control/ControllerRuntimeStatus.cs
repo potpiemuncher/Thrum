@@ -166,6 +166,18 @@ namespace DS4Windows
         }
 
         /// <summary>
+        /// Whether to switch Audio Haptics off in favour of the game's own
+        /// haptics. Over Bluetooth those always share the carrier Audio
+        /// Haptics would use. A wired controller gets them on channels 3/4 of
+        /// its audio device, so there it depends on whether that relay is
+        /// running: switching Audio Haptics off without it left a wired
+        /// controller with no haptics at all.
+        /// </summary>
+        public static bool ShouldSuspendAudioHaptics(bool nativeHapticsPath,
+            bool wiredDualSense, bool wiredRelayCarriesHaptics) =>
+            nativeHapticsPath && (!wiredDualSense || wiredRelayCarriesHaptics);
+
+        /// <summary>
         /// Audio Haptics lane state. Not required when the profile has it off
         /// or when the native haptics path owns the stream (switched off on
         /// purpose, not broken — same rule as the advanced-haptics lane).

@@ -76,6 +76,21 @@ namespace DS4WindowsTests
         }
 
         [TestMethod]
+        public void AButtonsLightbarColourIsShownWithoutALightbarMacro()
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(5);
+            Global.GetDS4CSetting(5, DS4Controls.Cross).extras = "0,0,1,10,20,30,0,0,0";
+
+            pad.Hold(1, state => state.Cross = true);
+            Assert.IsTrue(DS4LightBar.forcelight[5]);
+            Assert.AreEqual(20, DS4LightBar.forcedColor[5].green);
+
+            pad.Hold(1);
+            Assert.IsFalse(DS4LightBar.forcelight[5]);
+        }
+
+        [TestMethod]
         public void EachToggledMouseButtonIsSwitchedByItself()
         {
             using var output = new RecordingOutput();

@@ -3892,7 +3892,7 @@ namespace DS4Windows
                         }
 
                         // lightbar macro takes precedence
-                        if (extras[2] == 1 && (!dcs.LightbarMacro?.Active ?? false))
+                        if (extras[2] == 1 && dcs.LightbarMacro?.Active != true)
                         {
                             DS4Color color = new DS4Color { red = (byte)extras[3], green = (byte)extras[4], blue = (byte)extras[5] };
                             DS4LightBar.forcedColor[device] = color;

@@ -1361,6 +1361,15 @@ namespace DS4Windows.InputDevices
         internal static void DownmixToStereo(ReadOnlySpan<float> samples, int offset,
             int channels, out float left, out float right)
         {
+            MixDownToStereo(samples, offset, channels, out left, out right);
+            // One NaN would stay in the low-pass filters and the resampler.
+            left = AudioSampleGuard.FiniteOrZero(left);
+            right = AudioSampleGuard.FiniteOrZero(right);
+        }
+
+        private static void MixDownToStereo(ReadOnlySpan<float> samples, int offset,
+            int channels, out float left, out float right)
+        {
             if (channels <= 0 || offset < 0 || offset + channels > samples.Length)
             {
                 left = 0.0f;

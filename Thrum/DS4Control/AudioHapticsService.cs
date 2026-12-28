@@ -1672,7 +1672,7 @@ namespace DS4Windows
                         stopPlayback: true));
             }
 
-            private static float ReadSample(byte[] buffer, int byteCount,
+            internal static float ReadSample(byte[] buffer, int byteCount,
                 int offset, WaveFormat format)
             {
                 if (offset < 0 || offset >= byteCount)
@@ -1682,8 +1682,8 @@ namespace DS4Windows
                 if (format.Encoding == WaveFormatEncoding.IeeeFloat &&
                     format.BitsPerSample == 32 && offset + 3 < byteCount)
                 {
-                    return Math.Clamp(BitConverter.ToSingle(buffer, offset),
-                        -1.0f, 1.0f);
+                    return Math.Clamp(AudioSampleGuard.FiniteOrZero(
+                        BitConverter.ToSingle(buffer, offset)), -1.0f, 1.0f);
                 }
                 return format.BitsPerSample switch
                 {
@@ -1710,7 +1710,8 @@ namespace DS4Windows
             internal static void WriteSample(byte[] buffer, int offset,
                 WaveFormat format, float sample)
             {
-                sample = Math.Clamp(sample, -1.0f, 1.0f);
+                sample = Math.Clamp(AudioSampleGuard.FiniteOrZero(sample),
+                    -1.0f, 1.0f);
                 if (format.Encoding == WaveFormatEncoding.IeeeFloat &&
                     format.BitsPerSample == 32)
                 {

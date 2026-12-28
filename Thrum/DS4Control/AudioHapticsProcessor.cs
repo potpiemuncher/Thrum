@@ -62,8 +62,10 @@ namespace DS4Windows
         public void Process(float left, float right, out float hapticLeft,
             out float hapticRight)
         {
-            left = Math.Clamp(left, -1.0f, 1.0f);
-            right = Math.Clamp(right, -1.0f, 1.0f);
+            left = Math.Clamp(AudioSampleGuard.FiniteOrZero(left),
+                -1.0f, 1.0f);
+            right = Math.Clamp(AudioSampleGuard.FiniteOrZero(right),
+                -1.0f, 1.0f);
 
             filterLeft += (left - filterLeft) * filterCoefficient;
             filterRight += (right - filterRight) * filterCoefficient;
@@ -102,8 +104,8 @@ namespace DS4Windows
 
         public static byte Quantize(float sample)
         {
-            int value = (int)Math.Round(Math.Clamp(sample, -1.0f, 1.0f) *
-                127.0f);
+            int value = (int)Math.Round(Math.Clamp(
+                AudioSampleGuard.FiniteOrZero(sample), -1.0f, 1.0f) * 127.0f);
             return unchecked((byte)(sbyte)Math.Clamp(value, -128, 127));
         }
 

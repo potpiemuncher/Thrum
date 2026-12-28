@@ -2493,6 +2493,13 @@ namespace DS4Windows
                             false);
                         return true;
                     }
+                    catch (ViiperBackendLostException ex)
+                    {
+                        AppLogger.LogToGui(
+                            $"VIIPER {viiperType} stream cannot be reopened: {ex.Message}",
+                            true);
+                        return false;
+                    }
                     catch (Exception ex)
                     {
                         lastError = ex;
@@ -5010,6 +5017,11 @@ namespace DS4Windows
         {
             // The sweep that gates this now runs once per creation attempt, at the
             // ladder entry in CreateDeviceStream, rather than once per persona rung.
+            //
+            // Read before the first request: if the backend is replaced while
+            // the device is being created, the device then counts as stale and
+            // is given up, rather than as belonging to a backend it is not on.
+            ViiperBackendInstance backend = ViiperBackendInstance.ReadCurrent();
             ViiperBusCreateResponse bus = SendRequest<ViiperBusCreateResponse>("bus/create", "0");
             ViiperDeviceResponse device = null;
             int usbipPort = -1;
@@ -5033,11 +5045,18 @@ namespace DS4Windows
                     : ViiperUsbipPortManager.FindLocalViiperPort(bus.BusId, device.DevId);
                 ViiperUsbipPortManager.RegisterActivePort(usbipPort);
                 ViiperUsbipPortManager.DetachDuplicateLocalViiperPorts(bus.BusId, device.DevId, usbipPort);
-                return OpenStream(bus.BusId, device.DevId, usbipPort);
+                return OpenStream(bus.BusId, device.DevId, usbipPort,
+                    backend: backend);
             }
             catch
             {
                 ViiperUsbipPortManager.UnregisterActivePort(usbipPort);
+                if (ViiperBackendInstance.IsStale(
+                    ViiperBackendInstance.CompareWithCurrent(backend)))
+                {
+                    // On a new backend these numbers are somebody else's.
+                    throw;
+                }
 
                 if (device != null && !string.IsNullOrEmpty(device.DevId))
                 {
@@ -5153,12 +5172,20 @@ namespace DS4Windows
                     nameof(deviceLifetime));
             }
 
+            ViiperBackendMatch backend = deviceLifetime?.CompareBackend() ??
+                ViiperBackendMatch.Unknown;
+            if (ViiperBackendInstance.IsStale(backend))
+            {
+                throw new ViiperBackendLostException(backend);
+            }
+
             return OpenStream(busId, devId, usbipPort, deviceLifetime);
         }
 
         private ViiperDeviceStream OpenStream(uint busId, string devId,
             int usbipPort,
-            ViiperVirtualDeviceLifetime deviceLifetime = null)
+            ViiperVirtualDeviceLifetime deviceLifetime = null,
+            ViiperBackendInstance backend = null)
         {
             TcpClient tcp = Connect(StreamReceiveTimeoutMs);
             try
@@ -5167,7 +5194,7 @@ namespace DS4Windows
                 byte[] request = Encoding.UTF8.GetBytes($"bus/{busId}/{devId}\0");
                 stream.Write(request, 0, request.Length);
                 deviceLifetime ??= new ViiperVirtualDeviceLifetime(busId,
-                    devId, usbipPort, RemoveDevice);
+                    devId, usbipPort, RemoveDevice, backend: backend);
                 return new ViiperDeviceStream(tcp, stream, deviceLifetime);
             }
             catch
@@ -5378,7 +5405,11 @@ namespace DS4Windows
     internal static class ViiperUsbipPortManager
     {
         private static readonly object ActivePortsLock = new object();
-        private static readonly HashSet<int> ActivePorts = new HashSet<int>();
+        // Port number to how many of our devices hold it. A number comes free
+        // the moment its backend dies and the next device gets it again, so the
+        // old device's teardown must not take it off the new one: device
+        // detection would then open our own virtual pad as a real controller.
+        private static readonly Dictionary<int, int> ActivePorts = new Dictionary<int, int>();
 
         /// <summary>
         /// Reads the imported usbip ports, reports — without touching — any
@@ -5417,7 +5448,7 @@ namespace DS4Windows
             HashSet<int> activePorts;
             lock (ActivePortsLock)
             {
-                activePorts = new HashSet<int>(ActivePorts);
+                activePorts = new HashSet<int>(ActivePorts.Keys);
             }
 
             // With usbip.exe absent every attempt fails the same way; report
@@ -5703,7 +5734,8 @@ namespace DS4Windows
 
             lock (ActivePortsLock)
             {
-                ActivePorts.Add(port);
+                ActivePorts.TryGetValue(port, out int holders);
+                ActivePorts[port] = holders + 1;
             }
         }
 
@@ -5716,7 +5748,15 @@ namespace DS4Windows
 
             lock (ActivePortsLock)
             {
-                ActivePorts.Remove(port);
+                if (ActivePorts.TryGetValue(port, out int holders) &&
+                    holders > 1)
+                {
+                    ActivePorts[port] = holders - 1;
+                }
+                else
+                {
+                    ActivePorts.Remove(port);
+                }
             }
         }
 
@@ -5729,7 +5769,7 @@ namespace DS4Windows
 
             lock (ActivePortsLock)
             {
-                return ActivePorts.Contains(port);
+                return ActivePorts.ContainsKey(port);
             }
         }
 
@@ -6022,14 +6062,22 @@ namespace DS4Windows
         private readonly Action<int> unregisterPort;
         private readonly Action<uint, string> removeDevice;
         private readonly Action observeImports;
+        private readonly ViiperBackendInstance backend;
+        private readonly Func<ViiperBackendInstance, ViiperBackendMatch>
+            compareBackend;
         private int disposed;
 
         internal ViiperVirtualDeviceLifetime(uint busId, string devId,
             int usbipPort, Action<uint, string> removeDevice,
             Action<int, string> detachPort = null,
             Action<int> unregisterPort = null,
-            Action observeImports = null)
+            Action observeImports = null,
+            ViiperBackendInstance backend = null,
+            Func<ViiperBackendInstance, ViiperBackendMatch> compareBackend = null)
         {
+            this.backend = backend;
+            this.compareBackend = compareBackend ??
+                ViiperBackendInstance.CompareWithCurrent;
             this.busId = busId;
             this.devId = devId ?? throw new ArgumentNullException(nameof(devId));
             this.usbipPort = usbipPort;
@@ -6060,6 +6108,22 @@ namespace DS4Windows
 
         internal bool IsDisposed => Volatile.Read(ref disposed) == 1;
 
+        /// <summary>
+        /// Whether the backend this device was created on is still the one
+        /// answering. See <see cref="ViiperBackendInstance"/>.
+        /// </summary>
+        internal ViiperBackendMatch CompareBackend()
+        {
+            try
+            {
+                return compareBackend(backend);
+            }
+            catch
+            {
+                return ViiperBackendMatch.Unknown;
+            }
+        }
+
         public void Dispose()
         {
             if (Interlocked.Exchange(ref disposed, 1) == 1)
@@ -6067,10 +6131,25 @@ namespace DS4Windows
                 return;
             }
 
+            // The device ended with its backend: the driver drops the port when
+            // the connection breaks. Its port, bus and device numbers may
+            // already belong to a new device, so nothing is detached or removed
+            // by them. The observe pass below still names a leftover.
+            ViiperBackendMatch match = CompareBackend();
+            bool stale = ViiperBackendInstance.IsStale(match);
+            if (stale)
+            {
+                ControlService.StartupDiag(
+                    $"VIIPER device bus={busId} dev={devId} usbipPort={usbipPort} not detached or removed: its backend ({backend}) is {match}.");
+            }
+
             try
             {
-                detachPort?.Invoke(usbipPort,
-                    $"{ProductInfo.ProductName} VIIPER device stopped");
+                if (!stale)
+                {
+                    detachPort?.Invoke(usbipPort,
+                        $"{ProductInfo.ProductName} VIIPER device stopped");
+                }
             }
             catch
             {
@@ -6086,7 +6165,10 @@ namespace DS4Windows
 
             try
             {
-                removeDevice?.Invoke(busId, devId);
+                if (!stale)
+                {
+                    removeDevice?.Invoke(busId, devId);
+                }
             }
             catch
             {

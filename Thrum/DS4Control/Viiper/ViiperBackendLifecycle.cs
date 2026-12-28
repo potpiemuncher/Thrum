@@ -283,18 +283,26 @@ namespace DS4Windows
     /// that owns the usbip detach and the <c>bus/remove</c> call. So "still in
     /// this set" means "this application still believes it holds that
     /// device".</para>
+    ///
+    /// <para>Counted, not just listed: a restarted backend hands out the same
+    /// numbers again, so for a moment two lifetimes can hold one entry. The
+    /// old one ending must not make the new device look like somebody
+    /// else's.</para>
     /// </summary>
     public static class ViiperOwnedDeviceRegistry
     {
         private static readonly object gate = new object();
-        private static readonly HashSet<ViiperCensusDevice> owned =
-            new HashSet<ViiperCensusDevice>();
+        private static readonly Dictionary<ViiperCensusDevice, int> owned =
+            new Dictionary<ViiperCensusDevice, int>();
 
         public static void Register(uint busId, string devId)
         {
             lock (gate)
             {
-                owned.Add(new ViiperCensusDevice(busId, devId, null));
+                ViiperCensusDevice device =
+                    new ViiperCensusDevice(busId, devId, null);
+                owned.TryGetValue(device, out int holders);
+                owned[device] = holders + 1;
             }
         }
 
@@ -302,7 +310,21 @@ namespace DS4Windows
         {
             lock (gate)
             {
-                owned.Remove(new ViiperCensusDevice(busId, devId, null));
+                ViiperCensusDevice device =
+                    new ViiperCensusDevice(busId, devId, null);
+                if (!owned.TryGetValue(device, out int holders))
+                {
+                    return;
+                }
+
+                if (holders > 1)
+                {
+                    owned[device] = holders - 1;
+                }
+                else
+                {
+                    owned.Remove(device);
+                }
             }
         }
 
@@ -310,7 +332,7 @@ namespace DS4Windows
         {
             lock (gate)
             {
-                return owned.ToArray();
+                return owned.Keys.ToArray();
             }
         }
 

@@ -44,11 +44,18 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      # For the test of utils/post-build.py.
+      - name: Set up Python 3.10
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.10"
+
       - name: Restore dependencies
         run: dotnet restore
 
       - name: Run tests (x64)
-        run: dotnet test .\Thrum.Tests\Thrum.Tests.csproj -c Release -p:Platform=x64 --verbosity normal
+        shell: pwsh
+        run: .\utils\run-tests.ps1
 
   build:
     runs-on: windows-2022

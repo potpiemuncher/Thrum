@@ -89,7 +89,8 @@ jobs:
     # A release is built from the tagged commit, which may never have been
     # through the CI workflow; publish nothing that fails its own tests.
     - name: Run tests (x64)
-      run: dotnet test .\Thrum.Tests\Thrum.Tests.csproj -c Release -p:Platform=x64
+      shell: pwsh
+      run: .\utils\run-tests.ps1
     - name: Build X64
       # The informational version has spaces in it, so it is quoted.
       shell: pwsh

@@ -401,6 +401,14 @@ namespace DS4Windows
 
         public ViiperOutDevice(OutContType outputType,
             ViiperVirtualDeviceType viiperType, bool audioOnlySidecar = false)
+            : this(outputType, viiperType, audioOnlySidecar,
+                new ViiperClient(DefaultHost, DefaultPort))
+        {
+        }
+
+        internal ViiperOutDevice(OutContType outputType,
+            ViiperVirtualDeviceType viiperType, bool audioOnlySidecar,
+            ViiperClient client)
         {
             this.outputType = outputType;
             this.viiperType = viiperType;
@@ -417,7 +425,7 @@ namespace DS4Windows
                 GetFeedbackSpeakerMaximumAgeMilliseconds(viiperType),
                 IsDualSenseVirtualType(viiperType) ?
                     FeedbackOrderedControlMaximumAgeMilliseconds : 0);
-            client = new ViiperClient(DefaultHost, DefaultPort);
+            this.client = client;
         }
 
         internal static int GetFeedbackSpeakerQueueCapacity(
@@ -635,7 +643,16 @@ namespace DS4Windows
                     $"{status.DisplayText}. Use Settings > VIIPER Virtual Controller Support to install or repair VIIPER and usbip-win2.");
             }
 
-            deviceStream = CreateDeviceStreamWithServerFallback();
+            StartOnStream(CreateDeviceStreamWithServerFallback());
+        }
+
+        /// <summary>
+        /// The second half of <see cref="Connect"/>, once the device exists.
+        /// Apart so that a test can run a device against its own listener.
+        /// </summary>
+        internal void StartOnStream(ViiperDeviceStream stream)
+        {
+            deviceStream = stream;
             Interlocked.Increment(ref streamGeneration);
             // Which persona the backend accepted was never recorded on success,
             // only on fallback; it decides which feedback paths exist.
@@ -2385,9 +2402,13 @@ namespace DS4Windows
         /// </summary>
         internal static volatile bool ShutdownInProgress;
 
+        // Asks whether the service is stopping, not whether it is running:
+        // running turns true only after Start has plugged in every controller,
+        // so the first virtual controller could not recover until the last one
+        // was up.
         private bool StreamRecoveryAllowed =>
             !writerStopRequested && connected && !ShutdownInProgress &&
-            Program.rootHub?.running != false;
+            Program.rootHub?.ServiceStopping != true;
 
         private bool TryRecoverStream(string reason, long failedStreamGeneration,
             byte[] packetToRetry = null)

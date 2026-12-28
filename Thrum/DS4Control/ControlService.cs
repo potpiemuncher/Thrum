@@ -106,6 +106,11 @@ namespace DS4Windows
         public int activeControllers = 0;
         public Mouse[] touchPad = new Mouse[MAX_DS4_CONTROLLER_COUNT];
         public bool running = false;
+        /// <summary>
+        /// True from the moment Stop begins until the next Start. Not the
+        /// opposite of <see cref="running"/>, which is also false during Start.
+        /// </summary>
+        internal volatile bool ServiceStopping;
         public bool loopControllers = true;
         public bool inServiceTask = false;
         private DS4State[] MappedState = new DS4State[MAX_DS4_CONTROLLER_COUNT];
@@ -1859,6 +1864,7 @@ namespace DS4Windows
         {
             StartupDiag($"ControlService.Start enter showlog={showlog} running={running} inServiceTask={inServiceTask} admin={Global.IsAdministrator()}");
             inServiceTask = true;
+            ServiceStopping = false;
             {
                 // Initialize output KBM handler at start of ControlService
                 StartupDiag("ControlService.Start before InitOutputKBMHandler");
@@ -2174,6 +2180,7 @@ namespace DS4Windows
             StartupDiag($"ControlService.Stop enter showlog={showlog} immediate={immediateUnplug} running={running}");
             if (running)
             {
+                ServiceStopping = true;
                 if (OpenRGBServer.Instance.IsRunning)
                 {
                     StartupDiag("ControlService.Stop OpenRGB stop begin");

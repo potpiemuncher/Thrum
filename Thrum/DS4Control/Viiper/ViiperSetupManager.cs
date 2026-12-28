@@ -203,6 +203,10 @@ namespace DS4Windows
         private static int promptShownThisSession;
         private static int installerRunning;
 
+        /// <summary>Whether a setup started from here is still open.</summary>
+        internal static bool IsSetupRunning =>
+            Volatile.Read(ref installerRunning) != 0;
+
         /// <summary>
         /// The backend process this application started, if it started one.
         /// In-memory only, and never written for a server we merely found

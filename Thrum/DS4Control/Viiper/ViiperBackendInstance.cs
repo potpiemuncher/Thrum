@@ -47,10 +47,20 @@ namespace DS4Windows
     }
 
     /// <summary>
-    /// A device cannot be reached any more because the backend that held it is
-    /// not there. Trying again cannot help; the device has to be created anew.
+    /// The virtual device does not exist any more. Trying again cannot help;
+    /// it has to be created anew.
     /// </summary>
-    internal sealed class ViiperBackendLostException : IOException
+    internal class ViiperDeviceLostException : IOException
+    {
+        public ViiperDeviceLostException(string message) : base(message)
+        {
+        }
+    }
+
+    /// <summary>
+    /// It does not exist because the backend that held it is not there.
+    /// </summary>
+    internal sealed class ViiperBackendLostException : ViiperDeviceLostException
     {
         public ViiperBackendLostException(ViiperBackendMatch match)
             : base(match == ViiperBackendMatch.Different

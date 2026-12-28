@@ -41,6 +41,9 @@ namespace Thrum.Tests
         /// <summary>What the lifetime is told about the backend.</summary>
         public bool Replaced { get; set; }
 
+        /// <summary>Replaces the answer to a device list request.</summary>
+        public string ListAnswer { get; set; }
+
         public int StreamsOpened => Volatile.Read(ref streamsOpened);
 
         public int ListRequests => Volatile.Read(ref listRequests);
@@ -141,9 +144,9 @@ namespace Thrum.Tests
                 if (path == "bus/1/list")
                 {
                     Interlocked.Increment(ref listRequests);
-                    answer = HasDevice
+                    answer = ListAnswer ?? (HasDevice
                         ? "{\"devices\":[{\"busId\":1,\"devId\":\"1\"}]}"
-                        : "{\"devices\":[]}";
+                        : "{\"devices\":[]}");
                 }
                 else
                 {

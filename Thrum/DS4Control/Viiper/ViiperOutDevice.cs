@@ -160,6 +160,8 @@ namespace DS4Windows
         private const byte FeedbackSpeakerKindAtomicAudioHaptics = 1;
         private const int AtomicAudioHapticsFeedbackLengthPrefix = 2;
         private const int MaxStreamRecoveryAttempts = 8;
+        // How often a backend that does not answer at all is asked.
+        private const int MaxUnansweredRecoveryAttempts = 2;
         private const int InitialStreamRecoveryBackoffMilliseconds = 50;
         private const int MaximumStreamRecoveryBackoffMilliseconds = 1000;
         private const int MicrophoneDisableRetryMilliseconds = 250;
@@ -313,6 +315,7 @@ namespace DS4Windows
         private long stateWriterGeneration;
         private long stateWriterThreadGeneration;
         private int streamRecoveryAttempts;
+        private long exhaustedStreamGeneration = -1;
         private long replacedPendingPacketCount;
         private long submittedPacketCount;
         private long writtenPacketCount;
@@ -2425,7 +2428,7 @@ namespace DS4Windows
             !writerStopRequested && connected && !ShutdownInProgress &&
             Program.rootHub?.ServiceStopping != true;
 
-        private bool TryRecoverStream(string reason, long failedStreamGeneration,
+        internal bool TryRecoverStream(string reason, long failedStreamGeneration,
             byte[] packetToRetry = null)
         {
             if (!StreamRecoveryAllowed)
@@ -2452,6 +2455,15 @@ namespace DS4Windows
                 {
                     QueueRetryStatePacket(packetToRetry);
                     return true;
+                }
+
+                // The reader and the writer both come here when a stream
+                // breaks. The second one waited on the lock while the first
+                // tried everything; trying it all again cannot help.
+                if (Volatile.Read(ref exhaustedStreamGeneration) ==
+                    failedStreamGeneration)
+                {
+                    return false;
                 }
 
                 ViiperDeviceStream interruptedStream = deviceStream;
@@ -2487,8 +2499,14 @@ namespace DS4Windows
                     }
 
                     Volatile.Write(ref streamRecoveryAttempts, attempt);
+                    bool deviceConfirmed = false;
                     try
                     {
+                        // A backend accepts a stream for a device it does not
+                        // have and only then closes it, which looked like a
+                        // recovery followed by a new failure, without end.
+                        client.ConfirmDevice(interruptedStream.DeviceLifetime);
+                        deviceConfirmed = true;
                         ViiperDeviceStream replacement =
                             client.OpenExistingDeviceStream(
                                 interruptedStream.BusId,
@@ -2529,21 +2547,26 @@ namespace DS4Windows
                             false);
                         return true;
                     }
-                    catch (ViiperBackendLostException ex)
+                    catch (ViiperDeviceLostException ex)
                     {
-                        AppLogger.LogToGui(
-                            $"VIIPER {viiperType} stream cannot be reopened: {ex.Message}",
-                            true);
-                        return false;
+                        lastError = ex;
+                        break;
                     }
                     catch (Exception ex)
                     {
                         lastError = ex;
+                        if (!deviceConfirmed &&
+                            attempt >= MaxUnansweredRecoveryAttempts)
+                        {
+                            break;
+                        }
                     }
                 }
 
+                Volatile.Write(ref exhaustedStreamGeneration,
+                    failedStreamGeneration);
                 AppLogger.LogToGui(
-                    $"VIIPER {viiperType} transport recovery exhausted {MaxStreamRecoveryAttempts} attempts without removing the virtual device: {lastError?.Message}",
+                    $"VIIPER {viiperType} stream could not be reopened after {Volatile.Read(ref streamRecoveryAttempts)} attempt(s): {lastError?.Message}",
                     true);
                 return false;
             }
@@ -3354,11 +3377,14 @@ namespace DS4Windows
                 // connected is read again after recovery: a Stop that raced it
                 // is not a failure worth a warning.
                 string why = DescribeStreamError(ex);
+                //
+                // Without a reader the device is of no use, so it fails here
+                // rather than at some later write.
                 if (connected &&
                     !TryRecoverStream("feedback reader stopped: " + why, readStreamGeneration) &&
-                    connected && !ShutdownInProgress)
+                    connected)
                 {
-                    AppLogger.LogToGui($"VIIPER {viiperType} feedback reader stopped: {why}", true);
+                    LogSubmitFailure("feedback reader stopped: " + why);
                 }
             }
             catch (SocketException ex)
@@ -3367,9 +3393,9 @@ namespace DS4Windows
                 if (connected &&
                     !TryRecoverStream("feedback reader stopped due to socket error: " + why,
                         readStreamGeneration) &&
-                    connected && !ShutdownInProgress)
+                    connected)
                 {
-                    AppLogger.LogToGui($"VIIPER {viiperType} feedback reader stopped due to socket error: {why}", true);
+                    LogSubmitFailure("feedback reader stopped due to socket error: " + why);
                 }
             }
             catch (ObjectDisposedException)
@@ -4681,16 +4707,30 @@ namespace DS4Windows
             return result;
         }
 
+        /// <summary>
+        /// Raised once when this device stopped working for good while it was
+        /// in use, after it has been taken down. Not raised for a
+        /// <see cref="Disconnect"/> that somebody asked for. Runs on one of
+        /// this device's own threads, so a listener must not wait on it.
+        /// </summary>
+        internal event Action<ViiperOutDevice> OutputFailed;
+
         private void LogSubmitFailure(string message)
         {
             connected = false;
-            Disconnect();
             if (Interlocked.Exchange(ref submitFailureLogged, 1) == 1)
             {
+                // The first thread to notice does all of this.
                 return;
             }
 
-            AppLogger.LogToGui($"VIIPER {viiperType} output stopped: {message}", true);
+            Disconnect();
+            if (!ShutdownInProgress)
+            {
+                AppLogger.LogToGui($"VIIPER {viiperType} output stopped: {message}", true);
+            }
+
+            OutputFailed?.Invoke(this);
         }
     }
 
@@ -5028,6 +5068,9 @@ namespace DS4Windows
     {
         private const int ApiReceiveTimeoutMs = 5000;
         private const int StreamReceiveTimeoutMs = 0;
+        // Disconnect waits for a recovery that is under way, so this one may
+        // not take long.
+        private const int ConfirmReceiveTimeoutMs = 2000;
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -5181,6 +5224,51 @@ namespace DS4Windows
                 "VIIPER did not return the matching device for the microphone-interface query.");
         }
 
+        /// <summary>
+        /// Returns when the backend that made this device answers and still
+        /// has it. Throws <see cref="ViiperDeviceLostException"/> when it is
+        /// certain that it cannot be reached again, and another
+        /// <see cref="IOException"/> when nothing useful was answered.
+        /// </summary>
+        internal void ConfirmDevice(ViiperVirtualDeviceLifetime deviceLifetime)
+        {
+            ViiperBackendMatch backend = deviceLifetime.CompareBackend();
+            if (ViiperBackendInstance.IsStale(backend))
+            {
+                throw new ViiperBackendLostException(backend);
+            }
+
+            string raw = SendRequestRaw($"bus/{deviceLifetime.BusId}/list",
+                receiveTimeout: ConfirmReceiveTimeoutMs);
+            ViiperApiError error;
+            ViiperListedDevice[] devices;
+            try
+            {
+                error = JsonSerializer.Deserialize<ViiperApiError>(raw, JsonOptions);
+                devices = JsonSerializer.Deserialize<ViiperBusDevicesResponse>(
+                    raw, JsonOptions)?.Devices;
+            }
+            catch (JsonException ex)
+            {
+                throw new IOException(
+                    "VIIPER did not answer with a device list.", ex);
+            }
+
+            if (error?.Status == 404 || devices != null &&
+                !Array.Exists(devices, device => string.Equals(device.DevId,
+                    deviceLifetime.DevId, StringComparison.Ordinal)))
+            {
+                throw new ViiperDeviceLostException(
+                    "VIIPER no longer has this virtual controller.");
+            }
+
+            if (devices == null)
+            {
+                throw new IOException(
+                    "VIIPER did not answer with a device list.");
+            }
+        }
+
         public ViiperDeviceStream OpenExistingDeviceStream(uint busId,
             string devId, int usbipPort)
         {
@@ -5285,9 +5373,10 @@ namespace DS4Windows
             return JsonSerializer.Deserialize<T>(raw, JsonOptions);
         }
 
-        private string SendRequestRaw(string path, string payload = null)
+        private string SendRequestRaw(string path, string payload = null,
+            int receiveTimeout = ApiReceiveTimeoutMs)
         {
-            using TcpClient tcp = Connect(ApiReceiveTimeoutMs);
+            using TcpClient tcp = Connect(receiveTimeout);
             NetworkStream stream = tcp.GetStream();
             string request = string.IsNullOrEmpty(payload) ? path : $"{path} {payload}";
             byte[] requestBytes = Encoding.UTF8.GetBytes(request + "\0");

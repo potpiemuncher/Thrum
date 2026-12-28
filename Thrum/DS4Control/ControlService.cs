@@ -36,7 +36,7 @@ using static DS4Windows.Global;
 
 namespace DS4Windows
 {
-    public class ControlService
+    public partial class ControlService
     {
         private readonly DualSenseAudioPassthrough dualSenseAudioPassthrough = new DualSenseAudioPassthrough();
         private readonly DualShock4AudioPassthrough dualShock4AudioPassthrough = new DualShock4AudioPassthrough();
@@ -287,6 +287,7 @@ namespace DS4Windows
             outputslotMan = new OutputSlotManager(
                 EnsureHidHideDoesNotCloakVirtualSonyOutputs);
             //outputslotMan.SlotAssigned += OutputslotMan_SlotAssigned;
+            CreateOutputRecovery();
             deviceOptions = Global.DeviceOptions;
 
             DS4Devices.ExclusiveOpenRefused += DS4Devices_ExclusiveOpenRefused;
@@ -1716,6 +1717,10 @@ namespace DS4Windows
             contType = contType.Normalize();
             StartupDiag($"EstablishOutDevice begin index={index} contType={contType}");
             OutputDevice temp = outputslotMan.AllocateController(contType);
+            if (temp is ViiperOutDevice viiperOutput)
+            {
+                viiperOutput.OutputFailed += VirtualOutput_Failed;
+            }
             StartupDiag($"EstablishOutDevice end index={index} contType={contType} result={temp?.GetType().Name ?? "null"}");
             return temp;
         }
@@ -2221,6 +2226,7 @@ namespace DS4Windows
                 running = false;
                 runHotPlug = false;
                 inServiceTask = true;
+                StopOutputRecovery();
                 StopGameBarStateTimer();
                 StopAllGameBarCompatibilityOutputs();
                 StartupDiag("ControlService.Stop PreServiceStop begin");
@@ -2849,6 +2855,7 @@ namespace DS4Windows
                     PlayStationFeatureOutputPolicy.GetViiperType(
                         desiredSidecar),
                     audioOnlySidecar: true);
+                sidecar.OutputFailed += VirtualOutput_Failed;
                 try
                 {
                     StartupDiag(

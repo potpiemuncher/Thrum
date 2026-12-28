@@ -469,6 +469,16 @@ namespace DS4Windows.InputDevices
                         nextDeadlineMs = clock.Elapsed.TotalMilliseconds;
                     }
 
+                    // Before the silence gate below, which skips the rest of
+                    // the pass. A capture on a device that is gone or no longer
+                    // the default is silent, so checking after the gate meant
+                    // the capture that caused the silence was never replaced.
+                    if (needCapture)
+                    {
+                        capture = FollowCaptureSource(capture, captureState,
+                            hapticsRing, audioRing, cancellationToken);
+                    }
+
                     bool hapticsActive = FillHapticsChunk(chunk, hapticsRing,
                         useRumbleSynth, ref primed);
 
@@ -659,11 +669,6 @@ namespace DS4Windows.InputDevices
                     }
 
                     tick++;
-                    if (needCapture)
-                    {
-                        capture = FollowCaptureSource(capture, captureState,
-                            hapticsRing, audioRing, cancellationToken);
-                    }
                 }
             }
             catch (Exception ex)

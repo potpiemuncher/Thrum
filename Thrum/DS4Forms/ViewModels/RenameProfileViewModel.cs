@@ -40,8 +40,18 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         }
         public event EventHandler ProfileNameChanged;
 
+        /// <summary>The name the profile has now.</summary>
+        public string CurrentName { get; set; }
+
+        /// <returns>True when another profile has the new name.</returns>
         public bool ProfileFileExists()
         {
+            // Changing only upper and lower case finds the profile itself.
+            if (string.Equals(profileName, CurrentName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
             string filePath = Path.Combine(Global.appdatapath,
                 "Profiles", $"{profileName}.xml");
             return File.Exists(filePath);

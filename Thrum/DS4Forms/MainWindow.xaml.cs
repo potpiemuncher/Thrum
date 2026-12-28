@@ -3360,8 +3360,12 @@ Suspend support not enabled.", true);
                     Properties.Resources.DeleteProfile,
                     MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
                 {
-                    entity.DeleteFile();
-                    profileListHolder.ProfileListCol.Remove(entity);
+                    if (!profileListHolder.DeleteProfile(entity))
+                    {
+                        MessageBox.Show(this,
+                            $"The profile \"{filename}\" could not be deleted. Another program may be using its file. Close that program and try again.",
+                            Properties.Resources.DeleteProfile, MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
                 }
             }
         }
@@ -3750,9 +3754,14 @@ Suspend support not enabled.", true);
                     bool? result = renameWin.ShowDialog();
                     if (result.HasValue && result.Value)
                     {
-                        entity.RenameProfile(renameWin.RenameProfileVM.ProfileName);
+                        string problem = entity.RenameProfile(renameWin.RenameProfileVM.ProfileName);
                         profilesCollectionView?.Refresh();
                         trayIconVM.PopulateContextMenu();
+                        if (problem != null)
+                        {
+                            MessageBox.Show(this, problem, ProductInfo.ProductName,
+                                MessageBoxButton.OK, MessageBoxImage.Warning);
+                        }
                     }
                 }
             }

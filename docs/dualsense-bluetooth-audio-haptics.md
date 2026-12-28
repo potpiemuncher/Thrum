@@ -65,6 +65,12 @@ fight the PCM stream. Stop, startup failure, playback failure and controller
 disconnect all retire or invalidate the lease, which restores ordinary USB
 rumble ownership on the next output report.
 
+In Native PS5 mode a wired DualSense gets the game's own haptics the same way:
+Thrum copies channels 3/4 of the virtual controller's audio endpoint to
+channels 3/4 of the real one, and takes the same lease while there is a signal.
+Audio Haptics stands down only while that copy runs. This is also not yet
+confirmed on hardware.
+
 Speaker and microphone routing follows the emulated controller selected by the
 profile, not the physical model. A physical DualSense can therefore feed a
 virtual DualShock 4 audio endpoint, and a physical DualShock 4 can feed a

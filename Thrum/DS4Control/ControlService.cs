@@ -42,6 +42,7 @@ namespace DS4Windows
         private readonly DualShock4AudioPassthrough dualShock4AudioPassthrough = new DualShock4AudioPassthrough();
         private readonly DualSenseMicrophonePassthrough dualSenseMicrophonePassthrough = new DualSenseMicrophonePassthrough();
         private readonly AudioHapticsService audioHapticsService = new AudioHapticsService();
+        private readonly object audioHapticsOwnerLock = new object();
         private readonly ViiperOutDevice[] playStationFeatureOutputDevices =
             new ViiperOutDevice[MAX_DS4_CONTROLLER_COUNT];
         private readonly object playStationFeatureOutputLock = new object();
@@ -283,6 +284,8 @@ namespace DS4Windows
                 EnsureHidHideDoesNotCloakVirtualSonyOutputs);
             //outputslotMan.SlotAssigned += OutputslotMan_SlotAssigned;
             deviceOptions = Global.DeviceOptions;
+            dualSenseAudioPassthrough.GameHapticsRelayChanged +=
+                WiredGameHapticsRelayChanged;
 
             DS4Devices.ExclusiveOpenRefused += DS4Devices_ExclusiveOpenRefused;
             DS4Devices.PrepareDS4Init = PrepareDS4DeviceInit;
@@ -3015,7 +3018,8 @@ namespace DS4Windows
                         speakerCaptureEndpointId,
                         DualSenseAudioSpeakerEndpointId[ind],
                         playStationFeatureOutputType,
-                        playStationFeatureOutput);
+                        playStationFeatureOutput,
+                        relayGameHaptics: nativeAudioPath);
                 }
                 else
                 {
@@ -3086,32 +3090,75 @@ namespace DS4Windows
                 dualSenseMicrophonePassthrough.Stop();
             }
 
-            // Issue #87: with the game as the haptics source, Audio Haptics is
-            // switched off for that profile rather than stacking a second
-            // source onto the same Bluetooth stream.
-            AudioHapticsProfileSettings audioHapticsSettings =
-                Global.store.audioHapticsSettings[ind];
-            if (nativeAudioPath && audioHapticsSettings?.Enabled == true)
-            {
-                if (audioHapticsService.SuspendForNativeHaptics(ind))
-                {
-                    LogDebug($"Audio Haptics is off for controller {ind + 1}: " +
-                        "the game drives haptics through the virtual " +
-                        $"{Global.OutContType[ind].Normalize().ToDisplayName()}.");
-                }
-            }
-            else
-            {
-                audioHapticsService.Start(ind, device,
-                    audioHapticsSettings,
-                    playStationFeatureOutputType,
-                    DualSenseAudioSpeakerEndpointId[ind],
-                    playStationFeatureOutput?.DirectSpeakerUsbipPort ?? -1);
-            }
+            StartOrSuspendAudioHaptics(ind, device, playStationFeatureOutput);
 
             if (!startUp)
             {
                 CheckLauchProfileOption(ind, device);
+            }
+        }
+
+        // Issue #87: with the game as the haptics source, Audio Haptics is
+        // switched off for that profile rather than stacking a second source
+        // onto the same stream.
+        private void StartOrSuspendAudioHaptics(int ind, DS4Device device,
+            ViiperOutDevice playStationFeatureOutput)
+        {
+            // Also called from the wired relay's timer thread.
+            lock (audioHapticsOwnerLock)
+            {
+                AudioHapticsProfileSettings audioHapticsSettings =
+                    Global.store.audioHapticsSettings[ind];
+                bool wiredDualSense = IsWiredDualSense(device);
+                if (audioHapticsSettings?.Enabled == true &&
+                    ControllerRuntimeStatusPolicy.ShouldSuspendAudioHaptics(
+                        NativeAudioPathOwnsControllerAudio(ind,
+                            playStationFeatureOutput),
+                        wiredDualSense, wiredDualSense &&
+                            dualSenseAudioPassthrough.CarriesGameHaptics(ind)))
+                {
+                    if (audioHapticsService.SuspendForNativeHaptics(ind))
+                    {
+                        LogDebug($"Audio Haptics is off for controller {ind + 1}: " +
+                            "the game drives haptics through the virtual " +
+                            $"{Global.OutContType[ind].Normalize().ToDisplayName()}.");
+                    }
+                }
+                else
+                {
+                    audioHapticsService.Start(ind, device,
+                        audioHapticsSettings,
+                        playStationFeatureOutput?.OutputType ?? OutContType.None,
+                        DualSenseAudioSpeakerEndpointId[ind],
+                        playStationFeatureOutput?.DirectSpeakerUsbipPort ?? -1);
+                }
+            }
+        }
+
+        private static bool IsWiredDualSense(DS4Device device) =>
+            device is InputDevices.DualSenseDevice &&
+            device.ConnectionType != ConnectionType.BT;
+
+        // The virtual controller's audio device appears seconds after the
+        // profile is applied, and can go away again.
+        private void WiredGameHapticsRelayChanged(int ind)
+        {
+            DS4Device device = DS4Controllers[ind];
+            if (!running || device == null || device.IsRemoving ||
+                !IsWiredDualSense(device))
+            {
+                return;
+            }
+
+            StartOrSuspendAudioHaptics(ind, device,
+                GetPlayStationFeatureOutput(ind));
+
+            // The controller can be unplugged, or the service stopped, while
+            // the line above runs on this timer thread.
+            if (!running || device.IsRemoving ||
+                !ReferenceEquals(DS4Controllers[ind], device))
+            {
+                audioHapticsService.Stop(ind);
             }
         }
 
@@ -3732,7 +3779,10 @@ namespace DS4Windows
                 audioHapticsService.GetStatus(index);
             ControllerRuntimeLaneState audioHaptics =
                 ControllerRuntimeStatusPolicy.EvaluateAudioHapticsLane(
-                    audioHapticsEnabled, nativeHapticsPath,
+                    audioHapticsEnabled,
+                    ControllerRuntimeStatusPolicy.ShouldSuspendAudioHaptics(
+                        nativeHapticsPath, IsWiredDualSense(device),
+                        audioHapticsService.IsSuspendedForNativeHaptics(index)),
                     audioHapticsStatus.Active, audioHapticsStatus.Message);
 
             return new ControllerRuntimeSignals(physicalPresent,

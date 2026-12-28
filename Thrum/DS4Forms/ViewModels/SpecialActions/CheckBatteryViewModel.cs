@@ -105,12 +105,12 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             fullColor = Color.FromArgb(255, byte.Parse(details[6]), byte.Parse(details[7]), byte.Parse(details[8]));
         }
 
-        public void SaveAction(SpecialAction action, bool edit = false)
+        public bool SaveAction(SpecialAction action, bool edit = false)
         {
             string details = $"{delay.ToString("#.##", Global.configFileDecimalCulture)}|{notification}|{lightbar}|{emptyColor.R}|{emptyColor.G}|{emptyColor.B}|" +
                 $"{fullColor.R}|{fullColor.G}|{fullColor.B}";
 
-            Global.SaveAction(action.name, action.controls, 6, details, edit, delay);
+            return Global.SaveAction(action.name, action.controls, 6, details, edit, delay);
         }
 
         public override bool IsValid(SpecialAction action)

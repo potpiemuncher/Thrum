@@ -191,14 +191,24 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             ExportEnabledActions();
         }
 
-        public void RemoveAction(SpecialActionItem item)
+        /// <returns>False when the list could not be saved. The action is still
+        /// there then.</returns>
+        public bool RemoveAction(SpecialActionItem item)
         {
-            Global.RemoveAction(item.SpecialAction.name);
+            if (!SpecialActionReferences.TryChange(() => Global.RemoveAction(item.SpecialAction.name)))
+            {
+                return false;
+            }
+
             int itemIndex = item.Index;
             actionCol.RemoveAt(itemIndex);
             Global.ProfileActions[deviceNum].Remove(item.SpecialAction.name);
             SpecialActionReferences.RefreshSlots();
+            return true;
         }
+
+        internal const string SaveFailedAdvice =
+            "Check that the disk is not full and that another program is not using Actions.xml, then try again.";
 
         /// <summary>
         /// The list is shared, so this deletes the action everywhere at once and

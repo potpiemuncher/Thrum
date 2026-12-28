@@ -20,9 +20,9 @@ public class SpecialActionViewModel : NotifyDataErrorBase
         holdInterval = action.delayTime;
     }
 
-    public void SaveAction(SpecialAction action, bool edit = false)
+    public bool SaveAction(SpecialAction action, bool edit = false)
     {
-        Global.SaveAction(action.name, action.controls, actionIndex, $"{holdInterval.ToString("#.##", Global.configFileDecimalCulture)}", edit, holdInterval);
+        return Global.SaveAction(action.name, action.controls, actionIndex, $"{holdInterval.ToString("#.##", Global.configFileDecimalCulture)}", edit, holdInterval);
     }
 
     public override bool IsValid(SpecialAction action)

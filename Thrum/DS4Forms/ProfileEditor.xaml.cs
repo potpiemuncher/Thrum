@@ -2798,7 +2798,14 @@ namespace DS4WinWPF.DS4Forms
                     return;
                 }
 
-                KeepSavedState(() => specialActionsVM.RemoveAction(item));
+                bool removed = false;
+                KeepSavedState(() => removed = specialActionsVM.RemoveAction(item));
+                if (!removed)
+                {
+                    MessageBox.Show(Window.GetWindow(this) ?? Application.Current.MainWindow,
+                        $"\"{item.ActionName}\" could not be removed. {SpecialActionsListViewModel.SaveFailedAdvice}",
+                        "Remove special action", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
         }
 

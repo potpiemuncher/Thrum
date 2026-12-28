@@ -143,12 +143,12 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             return settings;
         }
 
-        public void SaveAction(SpecialAction action, bool edit = false)
+        public bool SaveAction(SpecialAction action, bool edit = false)
         {
             string details = string.Join("/", tapMacro) + "," +
                 string.Join("/", holdMacro) + "," +
                 string.Join("/", doubleTapMacro);
-            Global.SaveAction(action.name, action.controls, 7, details, edit);
+            return Global.SaveAction(action.name, action.controls, 7, details, edit);
         }
 
         public override bool IsValid(SpecialAction action)

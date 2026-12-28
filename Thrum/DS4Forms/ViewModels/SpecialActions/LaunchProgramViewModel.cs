@@ -106,9 +106,9 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             arguments = action.extra;
         }
 
-        public void SaveAction(SpecialAction action, bool edit = false)
+        public bool SaveAction(SpecialAction action, bool edit = false)
         {
-            Global.SaveAction(action.name, action.controls, 2, $"{filepath}?{delay.ToString("#.##", Global.configFileDecimalCulture)}", edit, delay, arguments);
+            return Global.SaveAction(action.name, action.controls, 2, $"{filepath}?{delay.ToString("#.##", Global.configFileDecimalCulture)}", edit, delay, arguments);
         }
 
         public override bool IsValid(SpecialAction action)

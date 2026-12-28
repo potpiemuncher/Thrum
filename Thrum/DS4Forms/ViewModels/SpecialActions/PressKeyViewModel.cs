@@ -114,7 +114,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             keyType = settings.keyType;
         }
 
-        public void SaveAction(SpecialAction action, bool edit = false)
+        public bool SaveAction(SpecialAction action, bool edit = false)
         {
             string uaction = null;
             if (keyType.HasFlag(DS4KeyType.Toggle))
@@ -126,7 +126,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
                 }
             }
 
-            Global.SaveAction(action.name, action.controls, 4,
+            return Global.SaveAction(action.name, action.controls, 4,
                 $"{value}{(keyType.HasFlag(DS4KeyType.ScanCode) ? " Scan Code" : "")}", edit,
                 extras: !string.IsNullOrEmpty(uaction) ? $"{uaction}\n{action.ucontrols}" : "");
         }

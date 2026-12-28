@@ -274,11 +274,8 @@ namespace DS4WinWPF.DS4Forms
                 MessageBox.Show(Properties.Resources.ActionExists);
             }
 
-            // Only unbind when the editor is about to close. Unbinding on a
-            // failed save left the still-open editor with dead controls.
             if (valid)
             {
-                UnregisterDataContext();
                 bool editMode = specialActVM.EditMode;
                 string oldName = null;
                 if (editMode && specialActVM.SavedAction.name != specialActVM.ActionName)
@@ -287,56 +284,46 @@ namespace DS4WinWPF.DS4Forms
                     editMode = false;
                 }
 
-                switch (typeId)
+                if (!SpecialActionReferences.SaveEdited(
+                    () => SaveSettings(typeId, tempAct, editMode),
+                    System.IO.Path.Combine(DS4Windows.Global.appdatapath, "Profiles"),
+                    oldName, tempAct.name, out List<string> failed))
                 {
-                    case DS4Windows.SpecialAction.ActionTypeId.Macro:
-                        macroActVM.SaveAction(tempAct, editMode);
-                        break;
-                    case DS4Windows.SpecialAction.ActionTypeId.Program:
-                        launchProgVM.SaveAction(tempAct, editMode);
-                        break;
-                    case DS4Windows.SpecialAction.ActionTypeId.Profile:
-                        loadProfileVM.SaveAction(tempAct, editMode);
-                        break;
-                    case DS4Windows.SpecialAction.ActionTypeId.Key:
-                        pressKeyVM.SaveAction(tempAct, editMode);
-                        break;
-                    case DS4Windows.SpecialAction.ActionTypeId.DisconnectBT:
-                        disconnectBtVM.SaveAction(tempAct, editMode);
-                        break;
-                    case DS4Windows.SpecialAction.ActionTypeId.BatteryCheck:
-                        checkBatteryVM.SaveAction(tempAct, editMode);
-                        break;
-                    case DS4Windows.SpecialAction.ActionTypeId.MultiAction:
-                        multiActButtonVM.SaveAction(tempAct, editMode);
-                        break;
-                    case DS4Windows.SpecialAction.ActionTypeId.SASteeringWheelEmulationCalibrate:
-                        saSteeringWheelVM.SaveAction(tempAct, editMode);
-                        break;
-                    case DS4Windows.SpecialAction.ActionTypeId.GyroCalibrate:
-                        calibrateGyroVM.SaveAction(tempAct, editMode);
-                        break;
+                    MessageBox.Show(Window.GetWindow(this) ?? Application.Current.MainWindow,
+                        "This special action could not be saved. " + SpecialActionsListViewModel.SaveFailedAdvice,
+                        "Special Action", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
                 }
 
-                if (oldName != null)
+                if (failed.Count > 0)
                 {
-                    // Only once the renamed action exists: the other way round, a
-                    // failure in between lost it.
-                    DS4Windows.Global.RemoveAction(oldName);
-                    List<string> failed = SpecialActionReferences.RenameInProfiles(
-                        System.IO.Path.Combine(DS4Windows.Global.appdatapath, "Profiles"),
-                        oldName, tempAct.name);
-                    if (failed.Count > 0)
-                    {
-                        DS4Windows.AppLogger.LogToGui($"Special action \"{tempAct.name}\" was renamed, but these profiles " +
-                            $"could not be updated: {string.Join(", ", failed)}. Switch it on again in them.", true);
-                    }
+                    DS4Windows.AppLogger.LogToGui($"Special action \"{tempAct.name}\" was renamed, but these profiles " +
+                        $"could not be updated: {string.Join(", ", failed)}. Switch it on again in them.", true);
                 }
 
+                // Only unbind when the editor is about to close. Unbinding on a
+                // failed save left the still-open editor with dead controls.
+                UnregisterDataContext();
                 Saved?.Invoke(this, tempAct.name);
                 SpecialActionReferences.RefreshSlots(oldName, tempAct.name);
             }
         }
+
+        private bool SaveSettings(DS4Windows.SpecialAction.ActionTypeId typeId,
+            DS4Windows.SpecialAction action, bool edit) =>
+            typeId switch
+            {
+                DS4Windows.SpecialAction.ActionTypeId.Macro => macroActVM.SaveAction(action, edit),
+                DS4Windows.SpecialAction.ActionTypeId.Program => launchProgVM.SaveAction(action, edit),
+                DS4Windows.SpecialAction.ActionTypeId.Profile => loadProfileVM.SaveAction(action, edit),
+                DS4Windows.SpecialAction.ActionTypeId.Key => pressKeyVM.SaveAction(action, edit),
+                DS4Windows.SpecialAction.ActionTypeId.DisconnectBT => disconnectBtVM.SaveAction(action, edit),
+                DS4Windows.SpecialAction.ActionTypeId.BatteryCheck => checkBatteryVM.SaveAction(action, edit),
+                DS4Windows.SpecialAction.ActionTypeId.MultiAction => multiActButtonVM.SaveAction(action, edit),
+                DS4Windows.SpecialAction.ActionTypeId.SASteeringWheelEmulationCalibrate => saSteeringWheelVM.SaveAction(action, edit),
+                DS4Windows.SpecialAction.ActionTypeId.GyroCalibrate => calibrateGyroVM.SaveAction(action, edit),
+                _ => false,
+            };
 
         private NotifyDataErrorBase SettingsFor(DS4Windows.SpecialAction.ActionTypeId typeId) =>
             typeId switch

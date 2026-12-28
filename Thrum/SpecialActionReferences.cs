@@ -57,6 +57,67 @@ namespace DS4WinWPF
         }
 
         /// <summary>
+        /// Runs a change to the list of special actions, and takes it back when
+        /// the list could not be saved. Otherwise a second try would find its own
+        /// name taken, and the change would be gone after a restart.
+        /// </summary>
+        internal static bool TryChange(Func<bool> change)
+        {
+            List<SpecialAction> actions = Global.GetActions();
+            SpecialAction[] before = actions.ToArray();
+            if (change())
+            {
+                return true;
+            }
+
+            for (int i = 0; i < before.Length; i++)
+            {
+                if (i == actions.Count)
+                {
+                    actions.Add(before[i]);
+                }
+                else if (!ReferenceEquals(actions[i], before[i]))
+                {
+                    actions[i] = before[i];
+                }
+            }
+
+            actions.RemoveRange(before.Length, actions.Count - before.Length);
+            return false;
+        }
+
+        /// <summary>
+        /// Saves an action that was edited, with its new name in every profile
+        /// when it has one.
+        /// </summary>
+        /// <param name="oldName">The name it had, or null when it has not been
+        /// renamed.</param>
+        /// <param name="failedProfiles">The profiles that still have the old
+        /// name.</param>
+        /// <returns>False when the action could not be saved. Nothing has changed
+        /// then.</returns>
+        internal static bool SaveEdited(Func<bool> save, string profilesDirectory,
+            string oldName, string newName, out List<string> failedProfiles)
+        {
+            failedProfiles = new List<string>();
+            if (!TryChange(save))
+            {
+                return false;
+            }
+
+            if (oldName != null)
+            {
+                // Only once the renamed action is saved: the other way round, a
+                // failure in between lost it. If this one cannot be written, the
+                // old name stays in the file, unused, until the next save.
+                Global.RemoveAction(oldName);
+                failedProfiles = RenameInProfiles(profilesDirectory, oldName, newName);
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Gives every profile that uses the action its new name. Without this
         /// the action silently stopped working in all of them.
         /// </summary>

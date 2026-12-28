@@ -17,8 +17,11 @@ on:
   push:
     tags: [ "v*", "VIIPER*" ]
 
+# The job that runs the project's code, its packages and Inno Setup can only
+# read the repository. The job that may write to it runs none of that: it
+# attaches the finished files.
 permissions:
-  contents: write
+  contents: read
 
 # Two pushes of the same tag never publish at the same time.
 concurrency:
@@ -26,12 +29,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: windows-2022
     env:
       TAG: ${{ github.ref_name }}
+    outputs:
+      version: ${{ steps.sums.outputs.version }}
+      prerelease: ${{ steps.sums.outputs.prerelease }}
+      asset: ${{ steps.sums.outputs.asset }}
+      installer: ${{ steps.sums.outputs.installer }}
     steps:
     - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      with:
+        persist-credentials: false
     - name: Setup .NET
       uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
       with:
@@ -140,11 +150,14 @@ jobs:
       # release page. SHA256SUMS.txt (sha256sum format, the hash in the case
       # Get-FileHash prints it) is attached to the release, and the same
       # values go at the end of the release notes.
+      id: sums
       shell: pwsh
       run: |
         $invariant = [System.Globalization.CultureInfo]::InvariantCulture
         $files = @(Get-Item -LiteralPath $env:RELEASE_INSTALLER, $env:RELEASE_ASSET)
-        $sums = Join-Path -Path $files[0].DirectoryName -ChildPath 'SHA256SUMS.txt'
+        $folder = (New-Item -ItemType Directory -Path .\bin\x64\Release\publish -Force).FullName
+        $files | Copy-Item -Destination $folder
+        $sums = Join-Path -Path $folder -ChildPath 'SHA256SUMS.txt'
         $sumsLines = @()
         $tableRows = @()
         foreach ($file in $files) {
@@ -154,7 +167,7 @@ jobs:
         }
         # UTF-8 without a byte order mark, which sha256sum -c would misread.
         [System.IO.File]::WriteAllText($sums, ($sumsLines -join "`n") + "`n")
-        $notes = Join-Path -Path $env:RUNNER_TEMP -ChildPath 'sha256-notes.md'
+        $notes = Join-Path -Path $folder -ChildPath 'sha256-notes.md'
         $section = @(
           '## SHA-256 checksums'
           ''
@@ -165,8 +178,44 @@ jobs:
         ) + $tableRows
         [System.IO.File]::WriteAllText($notes, ($section -join "`n") + "`n")
         $sumsLines | Write-Output
-        "RELEASE_SUMS=$sums" >> $env:GITHUB_ENV
-        "RELEASE_SUMS_NOTES=$notes" >> $env:GITHUB_ENV
+        "installer=$($files[0].Name)" >> $env:GITHUB_OUTPUT
+        "asset=$($files[1].Name)" >> $env:GITHUB_OUTPUT
+        "version=$env:VERSION" >> $env:GITHUB_OUTPUT
+        "prerelease=$env:PRERELEASE" >> $env:GITHUB_OUTPUT
+    - name: Hand the files to the publish job
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: release-files
+        path: .\bin\x64\Release\publish
+        if-no-files-found: error
+        # Already compressed.
+        compression-level: 0
+        retention-days: 7
+        overwrite: true
+
+  publish:
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.build.outputs.version }}
+      PRERELEASE: ${{ needs.build.outputs.prerelease }}
+      RELEASE_ASSET: release-files/${{ needs.build.outputs.asset }}
+      RELEASE_INSTALLER: release-files/${{ needs.build.outputs.installer }}
+      RELEASE_SUMS: release-files/SHA256SUMS.txt
+      RELEASE_SUMS_NOTES: release-files/sha256-notes.md
+    steps:
+    - name: Get the files
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: release-files
+        path: release-files
+    - name: Check the files against SHA256SUMS.txt
+      shell: bash
+      working-directory: release-files
+      run: sha256sum --check --strict SHA256SUMS.txt
     - name: Publish the release
       shell: bash
       env:

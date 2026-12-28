@@ -28,6 +28,25 @@ namespace Thrum.Tests
         }
 
         [TestMethod]
+        public void OnlyThePublishJobCanWriteToTheRepository()
+        {
+            string release = File.ReadAllText(Path.Combine(Folder, "release.yml"))
+                .Replace("\r\n", "\n");
+            string[] parts = release.Split("\n  publish:\n");
+            Assert.AreEqual(2, parts.Length);
+
+            Assert.IsFalse(parts[0].Contains("contents: write"));
+            StringAssert.Contains(parts[0], "persist-credentials: false");
+
+            // It runs no code from the repository or its packages.
+            StringAssert.Contains(parts[1], "contents: write");
+            foreach (string build in new[] { "checkout", "dotnet", "python", ".ps1" })
+            {
+                Assert.IsFalse(parts[1].Contains(build), build);
+            }
+        }
+
+        [TestMethod]
         public void TestsAreCountedWhereverTheyRun()
         {
             string[] tested = Workflows()

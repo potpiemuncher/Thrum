@@ -1,0 +1,226 @@
+/*
+Thrum
+Copyright (C) 2026  Thrum contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Threading;
+using DS4Windows;
+using DS4Windows.DS4Control;
+using DS4WinWPF.DS4Control;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Sensorit.Base;
+
+namespace DS4WindowsTests
+{
+    /// <summary>
+    /// Pins the input engine fixes from the 0.9.0 beta 3 review: debouncing,
+    /// filters, gyro mouse, gyro toggles and mouse output.
+    /// </summary>
+    [TestClass]
+    public class Beta3EngineFixTests
+    {
+        private const int Slot = 6;
+
+        [TestMethod]
+        public void DebouncingTurnedOnAfterConnectingTakesEffect()
+        {
+            var debouncer = new Debouncer(TimeSpan.Zero);
+            debouncer.AddDebouncer(nameof(DS4State.Cross));
+            debouncer.SetDuration(TimeSpan.FromMilliseconds(50));
+
+            DateTime start = new DateTime(2026, 1, 1);
+            Assert.IsTrue(debouncer.ProcessInput(Press(true, start)).Cross);
+            Assert.IsTrue(debouncer.ProcessInput(Press(false, start.AddMilliseconds(10))).Cross,
+                "a 10 ms bounce must be hidden once a 50 ms debounce is set");
+        }
+
+        [TestMethod]
+        public void DebouncingTurnedOffAfterConnectingStops()
+        {
+            var debouncer = new Debouncer(TimeSpan.FromMilliseconds(50));
+            debouncer.AddDebouncer(nameof(DS4State.Cross));
+            debouncer.SetDuration(TimeSpan.Zero);
+
+            DS4State state = Press(true, new DateTime(2026, 1, 1));
+            Assert.AreSame(state, debouncer.ProcessInput(state));
+        }
+
+        private static DS4State Press(bool cross, DateTime time) =>
+            new DS4State { Cross = cross, ReportTimeStamp = time };
+
+        [TestMethod]
+        public void OneEuroFilterResetBehavesLikeANewFilter()
+        {
+            var used = new OneEuroFilter(1.0, 0.7);
+            for (int i = 0; i < 5; i++)
+            {
+                used.Filter(i * 3.0, 250.0);
+            }
+
+            used.Reset();
+            var fresh = new OneEuroFilter(1.0, 0.7);
+            foreach (double sample in new[] { 20.0, 21.0, 18.0 })
+            {
+                Assert.AreEqual(fresh.Filter(sample, 250.0), used.Filter(sample, 250.0), 1e-12);
+            }
+        }
+
+        [TestMethod]
+        public void DiagonalScrollPassesTheSizeOfOneInput()
+        {
+            var handler = new RecordingSendInputHandler();
+            handler.PerformMouseWheelEvent(120, -120);
+
+            Assert.AreEqual(2u, handler.Count);
+            Assert.AreEqual(Marshal.SizeOf<SendInputHandler.INPUT>(), handler.InputSize);
+        }
+
+        private sealed class RecordingSendInputHandler : SendInputHandler
+        {
+            public uint Count;
+            public int InputSize;
+
+            internal override uint SendInputs(uint count, INPUT[] inputs, int inputSize)
+            {
+                Count = count;
+                InputSize = inputSize;
+                return count;
+            }
+        }
+
+        [TestMethod]
+        public void AbsoluteTouchClampsEachAxisWithItsOwnValue()
+        {
+            using var output = new RecordingOutput();
+            TouchpadAbsMouseSettings settings = Global.TouchAbsMouse[Slot];
+            int savedX = settings.maxZoneX, savedY = settings.maxZoneY;
+            bool savedMonitors = Global.absUseAllMonitors;
+            try
+            {
+                Global.absUseAllMonitors = true;
+                settings.maxZoneX = 100;
+                settings.maxZoneY = 50;
+
+                // Left edge, vertical centre.
+                new MouseCursor(Slot, new DS4Device.GyroMouseSens()).TouchesMovedAbsolute(
+                    new TouchpadEventArgs(DateTime.UtcNow, false, true,
+                        new Touch(10, DS4Touchpad.RES_HALFED_Y, 1)));
+
+                Assert.AreEqual(0.5, output.Kbm.AbsoluteY, 0.01,
+                    "a finger at the left edge must not move the pointer to the top");
+            }
+            finally
+            {
+                settings.maxZoneX = savedX;
+                settings.maxZoneY = savedY;
+                Global.absUseAllMonitors = savedMonitors;
+            }
+        }
+
+        [TestMethod]
+        public void StockSmoothingWeightStillMeansNoAveraging()
+        {
+            Assert.AreEqual(0.5, new GyroMouseInfo().smoothingWeight);
+            Assert.AreEqual(0.0, MouseCursor.WeightedAverageFactor(0.5));
+            Assert.AreEqual(0.0, MouseCursor.WeightedAverageFactor(0.0));
+            Assert.AreEqual(0.5, MouseCursor.WeightedAverageFactor(0.75), 1e-12);
+            Assert.AreEqual(1.0, MouseCursor.WeightedAverageFactor(1.0));
+        }
+
+        [DataTestMethod]
+        [DataRow(0.5, false)]
+        [DataRow(0.9, true)]
+        public void SmoothingWeightSpreadsAGyroSpikeOverTheNextReports(double weight, bool averaged)
+        {
+            using var output = new RecordingOutput();
+            GyroMouseInfo info = Global.GyroMouseInfo[Slot];
+            try
+            {
+                info.Reset();
+                info.enableSmoothing = true;
+                info.smoothingMethod = GyroMouseInfo.SmoothingMethod.WeightedAverage;
+                info.smoothingWeight = weight;
+
+                var cursor = new MouseCursor(Slot, new DS4Device.GyroMouseSens());
+                cursor.sixaxisMoved(Gyro(-4000));
+                int afterSpike = output.Kbm.MovedX;
+                Assert.AreNotEqual(0, afterSpike, "the test needs a visible movement");
+                cursor.sixaxisMoved(Gyro(0));
+
+                Assert.AreEqual(averaged, output.Kbm.MovedX != afterSpike);
+            }
+            finally
+            {
+                info.Reset();
+            }
+        }
+
+        private static SixAxisEventArgs Gyro(int x) => new SixAxisEventArgs(
+            DateTime.UtcNow, new SixAxis(x, 0, 0, 0, 0, 0, 0.004));
+    }
+
+    /// <summary>
+    /// Swaps the keyboard and mouse output for one that only writes down what it
+    /// was asked to do, and puts the old one back.
+    /// </summary>
+    internal sealed class RecordingOutput : IDisposable
+    {
+        private readonly VirtualKBMBase savedHandler = Global.outputKBMHandler;
+        private readonly VirtualKBMMapping savedMapping = Global.outputKBMMapping;
+
+        public RecordingKbm Kbm { get; } = new RecordingKbm();
+
+        public RecordingOutput(VirtualKBMMapping mapping = null)
+        {
+            Global.outputKBMHandler = Kbm;
+            Global.outputKBMMapping = mapping ?? new SendInputMapping();
+        }
+
+        public void Dispose()
+        {
+            Global.outputKBMHandler = savedHandler;
+            Global.outputKBMMapping = savedMapping;
+        }
+    }
+
+    internal sealed class RecordingKbm : VirtualKBMBase
+    {
+        public List<string> Events { get; } = new List<string>();
+        public int MovedX;
+        public double AbsoluteY = -1.0;
+
+        public override bool Connect() => true;
+        public override bool Disconnect() => true;
+        public override void MoveRelativeMouse(int x, int y) => MovedX += x;
+        public override void MoveAbsoluteMouse(double x, double y) => AbsoluteY = y;
+        public override void PerformMouseWheelEvent(int vertical, int horizontal) { }
+        public override void PerformMouseButtonEvent(uint button) => Events.Add($"mouse {button}");
+        public override void PerformMouseButtonPress(uint button) => Events.Add($"mouse {button}");
+        public override void PerformMouseButtonRelease(uint button) => Events.Add($"mouse {button}");
+        public override void PerformKeyPress(uint key) => Events.Add($"down {key}");
+        public override void PerformKeyPressAlt(uint key) => Events.Add($"down {key}");
+        public override void PerformKeyRelease(uint key) => Events.Add($"up {key}");
+        public override void PerformKeyReleaseAlt(uint key) => Events.Add($"up {key}");
+        public override string GetDisplayName() => "test";
+        public override string GetIdentifier() => "test";
+        public override string GetFullDisplayName() => "test";
+    }
+}

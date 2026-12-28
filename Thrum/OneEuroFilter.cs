@@ -60,6 +60,8 @@ namespace Sensorit.Base
 
         public void Reset()
         {
+            // Without this the next sample's speed was measured from 0.
+            firstTime = true;
             xFilt.Reset();
             dxFilt.Reset();
         }

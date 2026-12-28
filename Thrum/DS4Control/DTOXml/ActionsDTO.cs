@@ -92,6 +92,13 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         {
                             actionSerializer.Details = string.Join("|", action.details.Split(","));
                         }
+                        else if (action.typeID == SpecialAction.ActionTypeId.SASteeringWheelEmulationCalibrate ||
+                            action.typeID == SpecialAction.ActionTypeId.GyroCalibrate)
+                        {
+                            // These two keep their hold time only in delayTime.
+                            // The file has always carried it in Details.
+                            actionSerializer.Details = action.delayTime.ToString(Global.configFileDecimalCulture);
+                        }
                         else
                         {
                             actionSerializer.Details = action.details;
@@ -195,9 +202,10 @@ namespace DS4WinWPF.DS4Control.DTOXml
                             actionSerializer.Extras);
                         break;
                     case "SASteeringWheelEmulationCalibrate":
+                        double.TryParse(actionSerializer.Details, System.Globalization.NumberStyles.Float, Global.configFileDecimalCulture, out var wheelDelay);
                         tempAction = new SpecialAction(actionSerializer.Name,
                             actionSerializer.Trigger, actionSerializer.TypeString,
-                            "", actionSerializer.Delay);
+                            "", wheelDelay);
                         break;
                     case "GyroCalibration":
                         double.TryParse(actionSerializer.Details, System.Globalization.NumberStyles.Float, Global.configFileDecimalCulture, out var delay);

@@ -176,7 +176,7 @@ namespace DS4Windows
         private DS4State[] oscState = new DS4State[MAX_DS4_CONTROLLER_COUNT];
         public HandleOscPacket oscCallback;
 
-        public UDPListener oscListener;
+        public OscListener oscListener;
         public UDPSender oscSender;
 
         void GetPadDetailForIdx(int padIdx, ref DualShockPadMeta meta)
@@ -1455,17 +1455,18 @@ namespace DS4Windows
         {
             if (state)
             {
-                // The callback runs on SharpOSC's listener thread, so an
+                // The callback runs on the listener's own thread, so an
                 // exception there ended the whole app: an OSC bundle failed the
                 // cast, and a short address, a missing argument or an
                 // out-of-range controller number indexed past an array -
-                // anything on the network can send those. An unreadable packet
+                // any sender can cause those. An unreadable packet
                 // is now dropped and reported once per session. A port that is
                 // already taken no longer aborts the controller service start.
                 try
                 {
-                    oscListener = new UDPListener(Global.getOSCServerPortNum(),
-                        callback: GuardedOscCallback);
+                    oscListener = new OscListener(Global.getOSCServerPortNum(),
+                        Global.isOSCServerOpenToNetwork(),
+                        packet => oscCallback(packet), LogUnreadableOsc);
                 }
                 catch (Exception e)
                 {
@@ -1475,6 +1476,12 @@ namespace DS4Windows
                 }
 
                 AppLogger.LogToGui("OSC LISTENER STARTED AT PORT: " + Global.getOSCServerPortNum(), false);
+                if (Global.TakeOSCServerNetworkNotice())
+                {
+                    AppLogger.LogToGui("The OSC server now accepts messages from this PC only. " +
+                        "To send commands from a phone or another computer, turn on " +
+                        "\"Accept messages from other devices\" under Settings > Advanced settings.", true);
+                }
             }
             else if (oscListener != null)
             {
@@ -1486,18 +1493,11 @@ namespace DS4Windows
 
         private int oscUnreadablePacketLogged;
 
-        private void GuardedOscCallback(OscPacket packet)
+        private void LogUnreadableOsc(Exception e)
         {
-            try
+            if (Interlocked.Exchange(ref oscUnreadablePacketLogged, 1) == 0)
             {
-                oscCallback(packet);
-            }
-            catch (Exception e)
-            {
-                if (Interlocked.Exchange(ref oscUnreadablePacketLogged, 1) == 0)
-                {
-                    AppLogger.LogToGui("Ignored an OSC message that could not be read: " + e.Message, false);
-                }
+                AppLogger.LogToGui("Ignored an OSC message that could not be read: " + e.Message, false);
             }
         }
 

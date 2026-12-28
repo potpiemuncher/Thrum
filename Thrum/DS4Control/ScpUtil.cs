@@ -1858,6 +1858,30 @@ namespace DS4Windows
             m_Config.oscServPort = value;
         }
 
+        public static bool isOSCServerOpenToNetwork()
+        {
+            return m_Config.oscServOpenToNetwork == true;
+        }
+        public static void setOSCServerOpenToNetwork(bool state)
+        {
+            m_Config.oscServOpenToNetwork = state;
+        }
+
+        /// <summary>
+        /// True once, for settings from a version whose OSC server was always
+        /// open to the network.
+        /// </summary>
+        public static bool TakeOSCServerNetworkNotice()
+        {
+            if (m_Config.oscServOpenToNetwork.HasValue)
+            {
+                return false;
+            }
+
+            m_Config.oscServOpenToNetwork = false;
+            return true;
+        }
+
         public static bool isInterpretingOscMonitoring()
         {
             return m_Config.interpretingOscMonitoring;
@@ -4279,6 +4303,9 @@ namespace DS4Windows
 
         public const int DEFAULT_OSC_SERV_PORT = 9000;
         public int oscServPort = DEFAULT_OSC_SERV_PORT;
+
+        // Null when the settings file does not say, see TakeOSCServerNetworkNotice
+        public bool? oscServOpenToNetwork = false;
 
         public bool interpretingOscMonitoring = false;
 

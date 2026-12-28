@@ -2556,6 +2556,16 @@ Suspend support not enabled.", true);
             App.rootHub.ChangeOSCListenerStatus(status);
         }
 
+        private void OscServerNetworkCk_Click(object sender, RoutedEventArgs e)
+        {
+            // Only a new socket listens on the other addresses.
+            if (App.rootHub.oscListener != null)
+            {
+                App.rootHub.ChangeOSCListenerStatus(false);
+                App.rootHub.ChangeOSCListenerStatus(true);
+            }
+        }
+
         private void UseOscSenderCk_Click(object sender, RoutedEventArgs e)
         {
             bool status = useOscSenderCk.IsChecked == true;

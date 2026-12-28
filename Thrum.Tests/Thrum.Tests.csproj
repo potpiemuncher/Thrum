@@ -24,6 +24,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Thrum\Thrum.csproj" />
+    <Reference Include="SharpOSC">
+      <HintPath>..\Thrum\libs\$(Platform)\SharpOSC\SharpOSC.dll</HintPath>
+    </Reference>
   </ItemGroup>
 
 </Project>

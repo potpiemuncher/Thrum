@@ -136,7 +136,9 @@ your PC and go only to your controller or to the virtual controller on your PC.
 The only thing Thrum fetches from the internet is the list of releases from
 GitHub, once a day, to tell you about updates. The network features you can
 turn on yourself (OSC, the DSU motion server, OpenRGB) send controller state,
-never audio.
+never audio. The OSC server also takes commands, so apps on this PC can press
+buttons through it. Other devices on your network can do that only if you turn
+on **Accept messages from other devices** as well.
 
 The VIIPER backend listens for its virtual-USB and API connections on this
 PC only (127.0.0.1), so other computers on your network cannot reach the

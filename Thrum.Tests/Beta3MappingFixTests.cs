@@ -163,6 +163,24 @@ namespace DS4WindowsTests
             int[] entries = Enum.GetValues<DS4Controls>().Select(Mapping.DS4ControltoInt).ToArray();
             CollectionAssert.AllItemsAreUnique(entries);
         }
+
+        [DataTestMethod]
+        [DataRow(0)]
+        [DataRow(4)]
+        [DataRow(7)]
+        public void DelayedSpecialActionWorksOnEveryController(int slot)
+        {
+            using var output = new RecordingOutput();
+            using var pad = new MappedPad(slot);
+            pad.AddAction(new SpecialAction("delayed", "Cross", "Key", "65", 0.05));
+
+            pad.Hold(1);
+            Assert.IsTrue(SpinWait.SpinUntil(() =>
+            {
+                pad.Hold(1, state => state.Cross = true);
+                return output.Kbm.Events.Contains("down 65");
+            }, 2000), "the action never fired");
+        }
     }
 
     /// <summary>

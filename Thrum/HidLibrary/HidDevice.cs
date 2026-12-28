@@ -548,14 +548,21 @@ namespace DS4Windows
 
         public bool readFeatureData(byte[] inputBuffer)
         {
-            // CloseDevice can null the handle from another thread.
-            SafeFileHandle handle = SafeReadHandle;
-            if (handle == null || handle.IsClosed || handle.IsInvalid)
+            // CloseDevice can close the handle from another thread, and Windows
+            // could give its number to something else before the call below.
+            if (!TryAcquireHandle(out SafeFileHandle handle))
             {
                 return false;
             }
 
-            return NativeMethods.HidD_GetFeature(handle.DangerousGetHandle(), inputBuffer, inputBuffer.Length);
+            try
+            {
+                return NativeMethods.HidD_GetFeature(handle.DangerousGetHandle(), inputBuffer, inputBuffer.Length);
+            }
+            finally
+            {
+                handle.DangerousRelease();
+            }
         }
 
         public void resetSerial()

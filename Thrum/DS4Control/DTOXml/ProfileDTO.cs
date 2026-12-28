@@ -1731,7 +1731,9 @@ namespace DS4WinWPF.DS4Control.DTOXml
             _sxAntiDeadZone = source.SXAntiDeadzone[deviceIndex];
             _szAntiDeadZone = source.SZAntiDeadzone[deviceIndex];
 
-            Sensitivity = $"{source.LSSens[deviceIndex]}|{source.RSSens[deviceIndex]}|{source.l2Sens[deviceIndex]}|{source.r2Sens[deviceIndex]}|{source.SXSens[deviceIndex]}|{source.SZSens[deviceIndex]}";
+            // Always with a dot, so the file means the same in every language.
+            Sensitivity = FormattableString.Invariant(
+                $"{source.LSSens[deviceIndex]}|{source.RSSens[deviceIndex]}|{source.l2Sens[deviceIndex]}|{source.r2Sens[deviceIndex]}|{source.SXSens[deviceIndex]}|{source.SZSens[deviceIndex]}");
 
             ChargingType = lightInfo.chargingType;
             _mouseAcceleration = source.buttonMouseInfos[deviceIndex].mouseAccel;
@@ -2298,7 +2300,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
 
                 try
                 {
-                    if (double.TryParse(s[0], out double temp))
+                    if (XmlDataUtilities.TryParseDecimal(s[0], out double temp))
                     {
                         destination.LSSens[deviceIndex] = Math.Clamp(temp, 0.1, 5.0);
                     }
@@ -2307,7 +2309,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         destination.LSSens[deviceIndex] = 1.0;
                     }
 
-                    if (double.TryParse(s[1], out double tempRSSens))
+                    if (XmlDataUtilities.TryParseDecimal(s[1], out double tempRSSens))
                     {
                         destination.RSSens[deviceIndex] = Math.Clamp(tempRSSens, 0.1, 5.0);
                     }
@@ -2316,7 +2318,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         destination.RSSens[deviceIndex] = 1.0;
                     }
 
-                    if (double.TryParse(s[2], out double tempL2Sens))
+                    if (XmlDataUtilities.TryParseDecimal(s[2], out double tempL2Sens))
                     {
                         destination.l2Sens[deviceIndex] = Math.Clamp(tempL2Sens, 0.1, 10.0);
                     }
@@ -2325,7 +2327,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         destination.l2Sens[deviceIndex] = 1.0;
                     }
 
-                    if (double.TryParse(s[3], out double tempR2Sens))
+                    if (XmlDataUtilities.TryParseDecimal(s[3], out double tempR2Sens))
                     {
                         destination.r2Sens[deviceIndex] = Math.Clamp(tempR2Sens, 0.1, 10.0);
                     }
@@ -2334,7 +2336,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         destination.r2Sens[deviceIndex] = 1.0;
                     }
 
-                    if (double.TryParse(s[4], out double tempSXSens))
+                    if (XmlDataUtilities.TryParseDecimal(s[4], out double tempSXSens))
                     {
                         destination.SXSens[deviceIndex] = Math.Clamp(tempSXSens, 0.0, 5.0);
                     }
@@ -2343,7 +2345,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         destination.SXSens[deviceIndex] = 1.0;
                     }
 
-                    if (double.TryParse(s[5], out double tempSZSens))
+                    if (XmlDataUtilities.TryParseDecimal(s[5], out double tempSZSens))
                     {
                         destination.SZSens[deviceIndex] = Math.Clamp(tempSZSens, 0.0, 5.0);
                     }

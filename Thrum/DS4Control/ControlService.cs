@@ -1344,8 +1344,8 @@ namespace DS4Windows
         /// A VIIPER Sony output is a complete USB/IP HID, so an instance path
         /// accidentally retained in HidHide's persistent blacklist makes the
         /// virtual controller healthy and writable inside DS4Windows while it
-        /// is invisible to games. Remove only the exact before/after paths that
-        /// this process just created; physical Sony controllers stay cloaked.
+        /// is invisible to games. Remove only paths that are, at this moment, on
+        /// the usbip port of one of our outputs; physical controllers stay cloaked.
         /// </summary>
         private void EnsureHidHideDoesNotCloakVirtualSonyOutputs(
             IReadOnlyCollection<string> devicePaths)
@@ -1356,8 +1356,17 @@ namespace DS4Windows
                 return;
             }
 
+            List<string> confirmedPaths = devicePaths
+                .Where(DS4Devices.IsConfirmedOwnVirtualSonyOutput)
+                .ToList();
+            if (confirmedPaths.Count != devicePaths.Count)
+            {
+                StartupDiag(
+                    $"HidHide exemption refused {devicePaths.Count - confirmedPaths.Count} path(s) not confirmed as an owned VIIPER virtual Sony output");
+            }
+
             HashSet<string> instanceIds = new HashSet<string>(
-                devicePaths.Select(Global.GetInstanceIdFromDevicePath)
+                confirmedPaths.Select(Global.GetInstanceIdFromDevicePath)
                     .Where(instanceId => !string.IsNullOrWhiteSpace(instanceId)),
                 StringComparer.OrdinalIgnoreCase);
             if (instanceIds.Count == 0)
@@ -1386,6 +1395,15 @@ namespace DS4Windows
                     List<string> blacklist = current
                         .Where(item => !string.IsNullOrWhiteSpace(item))
                         .ToList();
+
+                    // An output can be removed while HidHide was being opened and
+                    // read, so ask once more right before writing.
+                    instanceIds = new HashSet<string>(
+                        confirmedPaths
+                            .Where(DS4Devices.IsOwnVirtualSonyOutputStillOwned)
+                            .Select(Global.GetInstanceIdFromDevicePath)
+                            .Where(instanceId => !string.IsNullOrWhiteSpace(instanceId)),
+                        StringComparer.OrdinalIgnoreCase);
                     int removed = blacklist.RemoveAll(item =>
                         instanceIds.Contains(item));
                     if (removed == 0)

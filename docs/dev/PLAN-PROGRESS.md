@@ -5132,3 +5132,47 @@ causes, none of them in the app:
   The seven tests of this kind now take the least of up to five rounds
   (`HotPathAllocation`). Control: 32 bytes added to every call of the decoder and
   of the speaker resampler are reported as 320,000 and 32,000 bytes.
+
+## 2026-12-29 — The October P1 fixes, compared with main and ported by hand
+
+Source: the saved local branch of 2026-10-24 (one commit on an old base, 129
+files). Nothing was merged or rebased from it.
+
+| Finding | Verdict |
+|---|---|
+| AB-002 speaker and microphone stop | already on main |
+| AB-001 app audio capture | core on main; three races ported |
+| ENG-001 HID request outliving its buffer | core on main; two gaps ported |
+| ENG-014 physical pad taken for our own output | missing, ported |
+| EDT-001 special actions, EDT-007 gyro calibration | already on main |
+| SUI-002 Auto Profiles search | mostly on main; leftovers ported |
+| THR-007 duplicate and import | mostly on main; import now goes through `SafeFileWriter` |
+| THR-012, THR-001, THR-013, SS-001, THR-004 | already on main |
+| October documents, `global.json`, guest scripts | not wanted any more |
+
+Two October rules were left out on purpose. Refusing to calibrate from the
+Profiles tab would take the button from people with one controller. Refusing extra
+files in the packaging folder contradicts `AnEarlierPackageIsReplaced`.
+
+What failed on main's code before the port:
+
+- `ProcessLoopbackWaveCapture`: a session disposed before its start was started
+  anyway; a failed start during a stop left the previous session running with
+  nobody holding it; an exception from a stop handler ended the test process.
+- `HidDevice`: `ReadFile` submitted just after `CloseDevice` was still waiting
+  after 5 s; an interrupted `WriteOutputReportViaSharedOverlapped` threw with the
+  request still pending.
+- `DS4Devices`: a Bluetooth path that appeared during a plug was held back and
+  then registered as our own (probe with a fake device list, not kept).
+- `AutoProfilesViewModel.RunScan`: a `COMException` escaped the async void method.
+
+ENG-014 replaces the before/after comparison with `OwnVirtualSonyRegistry` and
+`OwnVirtualSonyArrivalGate`. `OwnVirtualSonyPendingTests` tested the comparison and
+is replaced by `VirtualSonyRegistrationTests` and `DeferredSonyArrivalTests`. The
+ancestry lookup was run once against the devices of the development PC with a
+virtual controller plugged in: 27 physical, 1 usbip, 0 unclear.
+
+Not tried live: reconnecting a Bluetooth controller while a virtual one is being
+plugged in, and the Auto Profiles page after a failed search.
+
+Suite: **1632 passed / 0 failed** (x64 Release, no filter).

@@ -36,6 +36,22 @@ namespace DS4Windows
         private bool isExclusive;
         private const string BLANK_SERIAL = "00:00:00:00:00:00";
 
+        /// <summary>For tests: a device that is open already.</summary>
+        internal HidDevice(SafeFileHandle openHandle, string devicePath)
+        {
+            _devicePath = devicePath;
+            safeReadHandle = openHandle;
+            isOpen = openHandle != null;
+        }
+
+        /// <summary>For tests: runs just before a read is handed to Windows.
+        /// </summary>
+        internal Action BeforeSubmit { get; set; }
+
+        /// <summary>For tests: runs when Windows has given back a request that
+        /// was cancelled.</summary>
+        internal Action Cancelled { get; set; }
+
         internal HidDevice(string devicePath, string description = null, string parentPath = null)
         {
             _devicePath = devicePath;
@@ -283,6 +299,33 @@ namespace DS4Windows
             }
         }
 
+        /// <summary>
+        /// Call once a request is pending. CloseDevice cancels what it finds; one
+        /// that was submitted just after that found nobody to cancel it, and a
+        /// read without a timeout then waited for a report that never came.
+        /// CloseDevice clears the handle before it cancels, so one of the two
+        /// always sees the request. No lock here: waiting for one can throw on an
+        /// interrupted thread and leave the request pending.
+        /// </summary>
+        private unsafe void CancelIfClosed(SafeFileHandle handle, NativeOverlapped* request)
+        {
+            if (!ReferenceEquals(Volatile.Read(ref safeReadHandle), handle))
+            {
+                NativeMethods.CancelIoEx(handle.DangerousGetHandle(), (IntPtr)request);
+            }
+        }
+
+        /// <summary>
+        /// Takes a pending request back. Until this returns, Windows may write to
+        /// the request and its buffer, so both must stay where they are.
+        /// </summary>
+        private unsafe void CancelAndDrain(SafeFileHandle handle, NativeOverlapped* request)
+        {
+            NativeMethods.CancelIoEx(handle.DangerousGetHandle(), (IntPtr)request);
+            PInvoke.GetOverlappedResult(handle, in *request, out _, true);
+            Cancelled?.Invoke();
+        }
+
         private const int ErrorDeviceNotConnected = 1167;
 
         public unsafe ReadStatus ReadFile(Span<byte> inputBuffer, uint timeout = uint.MaxValue)
@@ -300,6 +343,7 @@ namespace DS4Windows
 
                 var ov = new NativeOverlapped { EventHandle = wait.SafeWaitHandle.DangerousGetHandle() };
 
+                BeforeSubmit?.Invoke();
                 fixed (byte* buffer = inputBuffer)
                 {
                     if (NativeMethods.ReadFilePinned(
@@ -315,17 +359,14 @@ namespace DS4Windows
                         return ReadStatus.ReadError;
                     }
 
+                    CancelIfClosed(handle, &ov);
                     if (!PInvoke.GetOverlappedResultEx(handle, ov, out _,
                         timeout, false))
                     {
                         uint error = (uint)Marshal.GetLastWin32Error();
                         if (ov.InternalLow == (IntPtr)NativeMethods.STATUS_PENDING)
                         {
-                            // Both the buffer and OVERLAPPED stay pinned/alive until
-                            // the exact pending IRP has been cancelled and drained.
-                            NativeMethods.CancelIoEx(
-                                handle.DangerousGetHandle(), (IntPtr)(&ov));
-                            PInvoke.GetOverlappedResult(handle, ov, out _, true);
+                            CancelAndDrain(handle, &ov);
                         }
 
                         // The drain above can overwrite the error the caller reads.
@@ -442,6 +483,7 @@ namespace DS4Windows
                     return false;
                 }
 
+                CancelIfClosed(handle, &ov);
                 // The Switch Pro and Joy-Con drivers pass 0, which upstream
                 // treated as "wait for the write" (it ignored the timeout). A
                 // zero wait here returned while the write was still pending,
@@ -457,9 +499,7 @@ namespace DS4Windows
                     // pinned buffer live on this stack frame.
                     if (ov.InternalLow == (IntPtr)NativeMethods.STATUS_PENDING)
                     {
-                        NativeMethods.CancelIoEx(
-                            handle.DangerousGetHandle(), (IntPtr)(&ov));
-                        PInvoke.GetOverlappedResult(handle, ov, out _, true);
+                        CancelAndDrain(handle, &ov);
                     }
 
                     win32Error = (int)error;
@@ -510,15 +550,24 @@ namespace DS4Windows
                     return false;
                 }
 
-                uint waitMilliseconds = timeout < 0 ? uint.MaxValue :
-                    (uint)timeout;
-                if (!submitted && wait.WaitOne(
-                    waitMilliseconds == uint.MaxValue ?
-                        Timeout.Infinite : (int)waitMilliseconds) == false)
+                bool finished = submitted;
+                try
                 {
-                    NativeMethods.CancelIoEx(
-                        effectHandle.DangerousGetHandle(), (IntPtr)(&ov));
-                    PInvoke.GetOverlappedResult(effectHandle, ov, out _, true);
+                    finished = finished || wait.WaitOne(
+                        timeout < 0 ? Timeout.Infinite : timeout);
+                }
+                finally
+                {
+                    // Also when the wait throws: the output thread is interrupted
+                    // when its controller goes away.
+                    if (!finished)
+                    {
+                        CancelAndDrain(effectHandle, &ov);
+                    }
+                }
+
+                if (!finished)
+                {
                     return false;
                 }
 

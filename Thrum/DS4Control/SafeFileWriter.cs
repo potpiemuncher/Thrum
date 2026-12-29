@@ -64,7 +64,10 @@ namespace DS4Windows
             }
         }
 
-        public static void WriteAllText(string path, string contents)
+        public static void WriteAllText(string path, string contents) =>
+            WriteAllBytes(path, Utf8NoBom.GetBytes(contents));
+
+        public static void WriteAllBytes(string path, byte[] contents)
         {
             string fullPath = Path.GetFullPath(path);
             string directory = Path.GetDirectoryName(fullPath);
@@ -79,8 +82,7 @@ namespace DS4Windows
                     FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096,
                     FileOptions.WriteThrough))
                 {
-                    byte[] bytes = Utf8NoBom.GetBytes(contents);
-                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Write(contents, 0, contents.Length);
                     stream.Flush(flushToDisk: true);
                 }
 

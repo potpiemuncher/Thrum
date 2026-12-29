@@ -71,13 +71,14 @@ namespace DS4WindowsTests
                     out sampleCount);
             }
 
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration = 0; iteration < 10_000; iteration++)
+            long allocated = HotPathAllocation.PerRound(() =>
             {
-                decoded &= decoder.DecodeInto(encoded, pcm, null, frame,
-                    out sampleCount);
-            }
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                for (int iteration = 0; iteration < 10_000; iteration++)
+                {
+                    decoded &= decoder.DecodeInto(encoded, pcm, null, frame,
+                        out sampleCount);
+                }
+            });
 
             Assert.IsTrue(decoded);
             Assert.AreEqual(128, sampleCount);

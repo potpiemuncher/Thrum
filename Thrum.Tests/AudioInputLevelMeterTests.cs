@@ -17,14 +17,15 @@ namespace DS4WindowsTests
             {
                 meter.PublishBlock(block);
             }
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration = 0; iteration < 1000; iteration++)
+            long allocated = HotPathAllocation.PerRound(() =>
             {
-                meter.PublishBlock(block);
-            }
-            long after = GC.GetAllocatedBytesForCurrentThread();
+                for (int iteration = 0; iteration < 1000; iteration++)
+                {
+                    meter.PublishBlock(block);
+                }
+            });
 
-            Assert.AreEqual(before, after,
+            Assert.AreEqual(0L, allocated,
                 "Publishing block peaks must remain allocation-free.");
         }
     }

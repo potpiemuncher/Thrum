@@ -426,16 +426,17 @@ namespace DS4Windows.Tests
             Assert.IsTrue(buffer.TryDequeueSpeaker(destination, out _, out _));
 
             bool valid = true;
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int index = 0; index < 4096; index++)
+            long allocated = DS4WindowsTests.HotPathAllocation.PerRound(() =>
             {
-                valid &= buffer.TryEnqueueSpeaker(source,
-                    source.Length, index);
-                valid &= buffer.TryDequeueSpeaker(destination,
-                    out int length, out long generation);
-                valid &= source.Length == length && index == generation;
-            }
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                for (int index = 0; index < 4096; index++)
+                {
+                    valid &= buffer.TryEnqueueSpeaker(source,
+                        source.Length, index);
+                    valid &= buffer.TryDequeueSpeaker(destination,
+                        out int length, out long generation);
+                    valid &= source.Length == length && index == generation;
+                }
+            });
 
             Assert.IsTrue(valid, "The speaker FIFO changed data in flight.");
             Assert.AreEqual(0L, allocated,

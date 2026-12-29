@@ -5117,3 +5117,18 @@ restart. Found by reading: the live run above had no controller connected and no
 profile open. The fix has unit tests and was not tried live.
 
 Suite: **1577 passed / 0 failed** (x64 Release, no filter).
+
+**The first GitHub runs of this branch failed; fixed before the merge.** Three
+causes, none of them in the app:
+
+- Script check: three warnings in the changed setup script.
+- Setup script tests: GitHub starts them from PowerShell 7, whose module folders
+  they handed to Windows PowerShell, so `Get-Acl` and `Get-FileHash` were missing.
+  The helper now sets the module path as the script does.
+- `DecodeIntoDoesNotAllocatePerDualShock4MicrophoneFrame`: 98,352 bytes for a
+  decoder that allocates nothing. The runtime's table of type checks had grown to
+  its last size, (4,096 + 1) x 24 + 24 bytes, on that thread. It grows once per
+  process, and the test that sees it depends on how many type checks ran before.
+  The seven tests of this kind now take the least of up to five rounds
+  (`HotPathAllocation`). Control: 32 bytes added to every call of the decoder and
+  of the speaker resampler are reported as 320,000 and 32,000 bytes.

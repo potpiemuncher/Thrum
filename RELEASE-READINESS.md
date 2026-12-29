@@ -28,7 +28,9 @@ needs administrator rights was run.
 
 1. Kill `viiper.exe` with two controllers, one of them permanent: both come
    back within about five seconds, without duplicates.
-2. VIIPER setup: fresh, repair and upgrade. The folder
+2. VIIPER setup: fresh, repair and upgrade, with the new backend build
+   `v0.1.2-usbip0980.3`; upgrade once with a virtual controller connected, and
+   it is still there only once a minute later. The folder
    `C:\ProgramData\Thrum-VIIPER-Setup-*` is closed to users and gone afterwards.
 3. Installer upgrade over beta.3; a custom exe name in a per-user installation.
 4. The release workflow with a throwaway tag.
@@ -36,10 +38,6 @@ needs administrator rights was run.
 
 ### Needs the owner
 
-- Each virtual controller takes about two seconds to connect with the pinned
-  backend, most likely because it attaches to `localhost` and Windows tries IPv6
-  first. The fix is one line in the VIIPER fork, with a test. It needs a new
-  fork release and new pins.
 - The signer check for setup (C203) takes effect once releases are signed.
 
 Pre-release review, 2026-09-24. Every change made is listed with its reason in

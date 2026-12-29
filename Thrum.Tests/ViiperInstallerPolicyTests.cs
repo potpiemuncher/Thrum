@@ -26,10 +26,10 @@ public class ViiperInstallerPolicyTests
         "81F426741F7EE2ED991FEBE24A22DACA8400B6AE2F171054E3FB404897E15D39";
 
     private const string PinnedViiperArchiveDigest =
-        "C2EFAF1E5AE5EE93EFB5838C1B49272049D3615E0C7F12E96670A5CA05EB97A8";
+        "A00607846AF27DCB17B5E812A2BD103E3379DDB092C0FD5E113B3D72E1B908D8";
 
     private const string PinnedViiperPayloadDigest =
-        "877050102C2D415561893ED9393955E4D6FEA50647AFE53FA69387EFFD4EB145";
+        "171F944A7D41E18D3D1E1F796B3D858D3639172C697C57F1DB5AF52C91970DF9";
 
     private const string PinnedSigner = "Cloudyne Systems (Scheibling Consulting AB)";
 
@@ -64,20 +64,20 @@ public class ViiperInstallerPolicyTests
     public void TheViiperPinIsAnExactAssetAndNotAReleaseQuery()
     {
         ViiperPinnedDownload pin = ViiperInstallerPins.ViiperBackend;
-        Assert.AreEqual("v0.1.2-usbip0980.1", pin.ReleaseLabel);
+        Assert.AreEqual("v0.1.2-usbip0980.3", pin.ReleaseLabel);
         Assert.AreEqual("viiper-windows-amd64.zip", pin.FileName);
-        Assert.AreEqual(4809446L, pin.SizeInBytes);
+        Assert.AreEqual(4824625L, pin.SizeInBytes);
         Assert.AreEqual(PinnedViiperArchiveDigest, pin.Sha256);
         // The project's own fork build: upstream v0.1.2 plus the usbip-win2
         // 0.9.8.0 delta. An exact tagged asset, never a "latest" query.
         Assert.AreEqual(
             "https://github.com/potpiemuncher/VIIPER/releases/download/" +
-                "thrum-v0.1.2-usbip0980.1/viiper-windows-amd64.zip",
+                "thrum-v0.1.2-usbip0980.3/viiper-windows-amd64.zip",
             pin.Url);
 
         Assert.IsNotNull(pin.ExtractedPayload);
         Assert.AreEqual("viiper.exe", pin.ExtractedPayload.FileName);
-        Assert.AreEqual(11407872L, pin.ExtractedPayload.SizeInBytes);
+        Assert.AreEqual(11442688L, pin.ExtractedPayload.SizeInBytes);
         Assert.AreEqual(PinnedViiperPayloadDigest,
             pin.ExtractedPayload.Sha256);
 
@@ -94,7 +94,7 @@ public class ViiperInstallerPolicyTests
         Assert.AreEqual(
             ViiperInstallerPins.ViiperBackendExpectedEmbeddedVersionStamp,
             ViiperInstallerPins.ViiperBackend.ExpectedEmbeddedVersionStamp);
-        Assert.AreEqual("v0.1.2-usbip0980.1 (f28cab3)",
+        Assert.AreEqual("v0.1.2-usbip0980.3 (08b42c8)",
             ViiperInstallerPins.ViiperBackend.ExpectedEmbeddedVersionStamp);
     }
 

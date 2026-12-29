@@ -5027,6 +5027,41 @@ again after the merge.
 **Not proven.** Anything with a controller, the elevated setup steps, the
 installer upgrade (Inno Setup is not on the development PC) and the new release
 workflow. The two-second connect time comes from reading the code; it was not
-measured with the changed backend.
+measured with the changed backend. *(Measured and fixed below, 2026-12-28.)*
 
 Suite: **1558 passed / 0 failed** (x64 Release, no filter), from 1208.
+
+## 2026-12-28 (evening) — Backend pin moves to `usbip0980.3`: connects without the two-second wait
+
+**Defect origin.** The fork passed the name `localhost` to the driver, and since
+beta.3 Thrum starts the backend on 127.0.0.1 only. The driver tried `::1` first
+and waited about two seconds for the refusal, for every virtual controller.
+
+**Measured on the development PC** (usbip-win2 0.9.8.0, `xbox360`, median of 8):
+2,032 ms with the old pin, 1.7 ms with the change. Control: the old binary
+listening on `::1` took 2.3 ms, so the refused `::1` connection is the cause.
+
+**The first fix was not enough.** The fork release `usbip0980.2` only changed the
+host. Its check on the driver showed a second import from
+`usbip://localhost:3241`: when a backend goes away, the driver keeps trying to
+attach its devices, and an attach ends those attempts only for the same host
+name. After an upgrade with a controller connected, the same controller was
+plugged in twice 32 seconds after the old backend was stopped. `usbip0980.2` was
+never pinned and its notes point to `usbip0980.3`, which ends the attempts left
+under `localhost` before it attaches.
+
+**Negative controls.** With `localhost` put back, the fork's new test fails. In
+the upgrade test, `.2` and `.3` ran side by side: two imports with `.2`, one with
+`.3`, run twice, the second time with the published binaries.
+
+**Pins.** Digests from the fork's `SHA256SUMS.txt`, GitHub's asset records and a
+local download agree; the source archive equals commit `08b42c8`. The setup
+script needed no change, because it reads the pins from Thrum. The built
+`Thrum.exe` approves the published archive and executable through the
+`verify-file` action that setup uses, and refuses both files of `usbip0980.2`.
+
+**Not proven.** Thrum itself with this backend, setup's upgrade path, the audio
+personas and `dualshock4`. An attempt that runs at the very moment the new
+device is created could still import it once under `localhost`; not seen.
+
+Suite: **1558 passed / 0 failed** (x64 Release, no filter), unchanged.

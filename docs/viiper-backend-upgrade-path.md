@@ -69,8 +69,9 @@ project's own VIIPER fork build.** The two move together because they must:
   `imported_device_location` base to its own size, the struct is **1120** bytes
   with `serial` at offset 1100, and the driver rejects any other length.
 - **So Thrum pins a fork build:** `potpiemuncher/VIIPER`, tag
-  `thrum-v0.1.2-usbip0980.1` — upstream `v0.1.2` (`f5d097b`) plus three commits:
-  accept 0.9.8.0, match the 1120-byte layout, and a build workflow that mirrors
+  `thrum-v0.1.2-usbip0980.3` — upstream `v0.1.2` (`f5d097b`) plus commits that
+  accept 0.9.8.0, match the 1120-byte layout, attach over 127.0.0.1 (see *Attach
+  over 127.0.0.1* below), and add a build workflow that mirrors
   upstream's windows/amd64 leg step for step (the `thrum-` tag prefix keeps
   upstream's own `v*.*.*` release workflow, which publishes client packages,
   from firing). The framed audio/haptics protocol is untouched. VIIPER is
@@ -80,19 +81,48 @@ project's own VIIPER fork build.** The two move together because they must:
 
 The two backend identities:
 
-- `viiper-windows-amd64.zip`: 4,809,446 bytes, SHA-256
-  `C2EFAF1E5AE5EE93EFB5838C1B49272049D3615E0C7F12E96670A5CA05EB97A8`
-- the extracted `viiper.exe`: 11,407,872 bytes, SHA-256
-  `877050102C2D415561893ED9393955E4D6FEA50647AFE53FA69387EFFD4EB145`,
-  stamped `v0.1.2-usbip0980.1 (f28cab3)`
+- `viiper-windows-amd64.zip`: 4,824,625 bytes, SHA-256
+  `A00607846AF27DCB17B5E812A2BD103E3379DDB092C0FD5E113B3D72E1B908D8`
+- the extracted `viiper.exe`: 11,442,688 bytes, SHA-256
+  `171F944A7D41E18D3D1E1F796B3D858D3639172C697C57F1DB5AF52C91970DF9`,
+  stamped `v0.1.2-usbip0980.3 (08b42c8)`
 
 Both digests are reported by the fork's workflow in `SHA256SUMS.txt` beside the
 asset and were recomputed locally from the downloaded release asset on
-2026-09-19; the executable was hashed independently after extraction. The
+2026-12-28; the executable was hashed independently after extraction. The
 archive contains exactly `viiper.exe` and `licenses.txt`, as upstream's does.
-Before pinning, the published binary was run on a physical machine with
-0.9.8.0: `xbox360` and `dualsensecombinedaudioduplexv5` both attached through
-the native IOCTL.
+The published binary was then run on a physical machine with 0.9.8.0:
+`xbox360`, `dualsensegamepadv5`, `dualsenseedgegamepadv5` and `ns2pro` attached
+through the native IOCTL in 1.6 to 15.8 ms, and the upgrade test below kept one
+import. Not run on this build: the audio personas, `dualshock4`, and Thrum's
+setup.
+
+### Attach over 127.0.0.1
+
+Since 0.9.0-beta.3 Thrum starts the backend listening on 127.0.0.1 only. The
+first fork build passed the name `localhost` to the driver. Windows returns
+`::1` first for that name, and a refused connection to it takes about two
+seconds, so every virtual controller waited that long. Measured on the
+development PC on 2026-12-28 (`xbox360`, 8 attaches each, median):
+
+| Backend | Listens on | Attach |
+| --- | --- | --- |
+| `usbip0980.1`, attaches to `localhost` | 127.0.0.1 | 2,032 ms |
+| `usbip0980.1`, attaches to `localhost` | ::1 | 2.3 ms |
+| with the change, attaches to `127.0.0.1` | 127.0.0.1 | 1.7 ms |
+
+The driver handles one attach at a time, so the waits of several controllers add
+up.
+
+**Do not change the attach host again without reading this.** When a backend
+goes away with a device attached, usbip-win2 keeps trying to attach it again,
+first after 30 seconds and up to 20 times. A successful attach ends those
+attempts only for the same host, port and bus ID. The published but never pinned
+`usbip0980.2` changed the host and nothing else: 32 seconds after the old
+backend was stopped, the driver imported the same controller a second time.
+`usbip0980.3` first ends the attempts left under `localhost`, and the same test
+kept one import. `usbip.exe attach --stop` cannot do this on 0.9.8.0: it always
+fails with "The parameter is incorrect".
 
 **Consequences worth knowing before touching either pin again:**
 
@@ -111,7 +141,14 @@ the native IOCTL.
   never restarts the host controller; a driver uninstall or upgrade after use
   is safest straight after a reboot.
 
-The previous pin, for the record (2026-09-06 to 2026-09-19): upstream VIIPER
+**Existing installations keep their backend until setup runs again.** Thrum
+checks that a backend is installed and running, not which build it is. Install /
+Repair in Settings replaces an older one.
+
+Earlier pins, for the record. 2026-09-19 to 2026-12-28: fork build
+`thrum-v0.1.2-usbip0980.1`, `viiper-windows-amd64.zip` 4,809,446 bytes SHA-256
+`C2EFAF1E…EB97A8`, `viiper.exe` SHA-256 `87705010…4EB145`, with usbip-win2
+0.9.8.0. 2026-09-06 to 2026-09-19: upstream VIIPER
 v0.1.2, `viiper-windows-amd64.zip` 4,809,388 bytes SHA-256 `66A9BBD4…14A46`,
 `viiper.exe` SHA-256 `2EB92FF3…8FB6A`, with usbip-win2 0.9.7.7.
 

@@ -152,7 +152,7 @@ installer path was re-run on the new pins (see `PLAN-PROGRESS.md`, 2026-09-19).
 **What it did not unblock is upstream VIIPER**, which as of 2026-09-19 still
 refuses to start on anything but 0.9.7.7 and still sends the 0.9.7.7 attach
 layout. Thrum therefore pins its own fork build of VIIPER v0.1.2
-(`potpiemuncher/VIIPER`, tag `thrum-v0.1.2-usbip0980.1`); the why, the digests
+(`potpiemuncher/VIIPER`, tag `thrum-v0.1.2-usbip0980.3`); the why, the digests
 and the consequences are in `docs/viiper-backend-upgrade-path.md`. **Watch
 upstream VIIPER for a 0.9.8.0-capable release** — that is the event that lets
 the pin go back to an upstream asset and retires the fork. Also watch for a

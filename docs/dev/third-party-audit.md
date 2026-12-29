@@ -109,7 +109,7 @@ as unresolved item 2(b).
 | Component | Licence | How it was established |
 |---|---|---|
 | bloomtom.HttpProgress 2.3.2 | MIT | nuspec `licenseExpression` |
-| Concentus 2.2.2 | BSD-3-Clause | bundled `LICENSE`, read in full — IETF/Opus three-clause text |
+| Concentus 2.2.3 | BSD-3-Clause | bundled `LICENSE`, read in full — IETF/Opus three-clause text |
 | DotNetProjects.Extended.Wpf.Toolkit 5.0.106 | Ms-PL | beta.1 evidence: nuspec `licenseExpression`; removed by issue #71 |
 | H.NotifyIcon(.Wpf) 2.0.74 | MIT | nuspec `licenseExpression` |
 | MdXaml 1.27.0, MdXaml.Plugins | MIT | nuspec `licenseExpression` |
@@ -125,7 +125,7 @@ as unresolved item 2(b).
 | WpfScreenHelper 2.1.0 | MIT | nuspec `licenseExpression` |
 | YellowDogMan.RRNoise.NET 0.1.9 | MIT | nuspec `licenseExpression` |
 | rnnoise (native, in rnnoise.dll) | BSD-3-Clause | xiph/rnnoise via GitHub API |
-| Microsoft.Windows.CsWin32 0.3.106 | MIT | nuspec; build-time only, `PrivateAssets=all` |
+| Microsoft.Windows.CsWin32 0.3.371 | MIT | nuspec; build-time only, `PrivateAssets=all` |
 | SbcSharp (vendored) | Apache-2.0 | in-tree `LICENSE.txt` + `NOTICE.md`; Ylianst/SbcSharp confirms |
 | Crc32.cs (vendored) | Apache-2.0 | file header states the grant; dariogriffo/Crc32 confirms |
 | vJoyFeeder.cs (vendored) | public-domain dedication | file header quotes the author's statement and links it |

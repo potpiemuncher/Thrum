@@ -384,8 +384,13 @@ namespace DS4Windows
         /// inline. <paramref name="message"/> is null when nothing needs
         /// saying.
         /// </summary>
+        /// <param name="backendOnly">
+        /// Update the backend and leave the driver alone. Runs without
+        /// administrator rights: the backend is in the user's own folder.
+        /// </param>
         public static bool TryLaunchInstaller(ViiperPrerequisiteStatus status,
-            Window owner, out string message, out MessageBoxImage image)
+            Window owner, out string message, out MessageBoxImage image,
+            bool backendOnly = false)
         {
             status ??= GetStatus();
             image = MessageBoxImage.Information;
@@ -434,9 +439,9 @@ namespace DS4Windows
                 {
                     FileName = "powershell.exe",
                     Arguments = ViiperSetupScriptPolicy.Arguments(
-                        decision, status.SetupScriptPath),
+                        decision, status.SetupScriptPath, backendOnly),
                     UseShellExecute = true,
-                    Verb = "runas",
+                    Verb = backendOnly ? string.Empty : "runas",
                 };
                 Process process = LaunchProcess(startInfo);
                 if (process == null)
@@ -449,7 +454,7 @@ namespace DS4Windows
                 // missed, and the "already running" latch then refused every
                 // later Install/Repair for the rest of the session.
                 process.Exited += (_, _) => InstallerProcess_Exited(process,
-                    owner);
+                    owner, backendOnly);
                 process.EnableRaisingEvents = true;
                 message = null;
                 return true;
@@ -469,6 +474,48 @@ namespace DS4Windows
             }
         }
 
+        /// <summary>
+        /// Runs the backend-only setup without a window, for the installer,
+        /// and waits for it. Returns the exit code of the script.
+        /// </summary>
+        internal static int RunUnattendedBackendUpdate()
+        {
+            string scriptPath = GetSetupScriptPath();
+            if (!File.Exists(scriptPath))
+            {
+                return ViiperInstallerPolicy.ScriptExitFailed;
+            }
+
+            var verifier = new WinTrustAuthenticodeVerifier();
+            ViiperSetupScriptPolicy.Decision decision =
+                ViiperSetupScriptPolicy.Decide(
+                    verifier.VerifyFile(Global.exelocation),
+                    verifier.VerifyFile(scriptPath));
+            if (!decision.Launch)
+            {
+                return ViiperInstallerPolicy.ScriptExitFailed;
+            }
+
+            using Process process = LaunchProcess(new ProcessStartInfo
+            {
+                // The full path: without the shell, Windows looks for the name
+                // in the program folder first.
+                FileName = Path.Combine(Environment.SystemDirectory,
+                    @"WindowsPowerShell\v1.0\powershell.exe"),
+                Arguments = ViiperSetupScriptPolicy.Arguments(decision,
+                    scriptPath, backendOnly: true, unattended: true),
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            if (process == null)
+            {
+                return ViiperInstallerPolicy.ScriptExitFailed;
+            }
+
+            process.WaitForExit();
+            return process.ExitCode;
+        }
+
         private static int restartAllowed;
 
         /// <summary>
@@ -481,7 +528,7 @@ namespace DS4Windows
         }
 
         private static void InstallerProcess_Exited(Process process,
-            Window owner)
+            Window owner, bool backendOnly)
         {
             int exitCode = -1;
             try { exitCode = process.ExitCode; } catch { }
@@ -506,7 +553,7 @@ namespace DS4Windows
 
                 ViiperInstallerPolicy.ViiperInstallerExitReport report =
                     ViiperInstallerPolicy.DescribeInstallerExit(exitCode,
-                        refreshed.Ready, InstallLogPath);
+                        refreshed.Ready, InstallLogPath, backendOnly);
 
                 if (report.Succeeded)
                 {
@@ -626,7 +673,7 @@ namespace DS4Windows
             }
         }
 
-        private static string GetViiperExePath()
+        internal static string GetViiperExePath()
         {
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             return Path.Combine(localAppData, "VIIPER", "viiper.exe");

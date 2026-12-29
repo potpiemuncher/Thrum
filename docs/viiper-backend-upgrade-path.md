@@ -141,9 +141,32 @@ fails with "The parameter is incorrect".
   never restarts the host controller; a driver uninstall or upgrade after use
   is safest straight after a reboot.
 
-**Existing installations keep their backend until setup runs again.** Thrum
-checks that a backend is installed and running, not which build it is. Install /
-Repair in Settings replaces an older one.
+**Existing installations are updated.** Thrum compares the installed
+`viiper.exe` with the pin by SHA-256. The decision is
+`ViiperInstallerPolicy.DecideBackendUpdate`:
+
+| Installed | Result |
+|---|---|
+| nothing, or the pinned build | nothing to do |
+| a build on `ViiperInstallerPins.EarlierViiperBackends`, driver 0.9.8.0 | updated |
+| such a build, an older known driver or none | Install / Repair is offered, because the driver has to change too |
+| any other build, or an unknown driver | left alone and named in Settings: other apps share the folder |
+
+Two things start the update. The Thrum installer runs
+`Thrum.exe -viiperbackendupdate` as the signed-in user, never elevated, after it
+replaced the program files. It skips a backend that serves virtual controllers
+or does not say whether it does, and it cannot make the installation fail.
+Everybody else gets a notice in the main window.
+
+Both run the setup script with `-BackendOnly`. That is the normal download,
+verification and replacement without the driver steps, so it needs no
+administrator rights. A backend that does not start afterwards is replaced by
+the previous one. A backend that runs elevated, as the one full setup leaves
+running does until Windows restarts, cannot be stopped this way; the update then
+changes nothing and names Install / Repair.
+
+**When the pin moves, put the replaced one on `EarlierViiperBackends`.** A test
+fails until that is done.
 
 Earlier pins, for the record. 2026-09-19 to 2026-12-28: fork build
 `thrum-v0.1.2-usbip0980.1`, `viiper-windows-amd64.zip` 4,809,446 bytes SHA-256

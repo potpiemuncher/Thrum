@@ -97,7 +97,7 @@ runtime.
 ### Updating
 
 Thrum checks for a new release once a day and, if there is one, offers to open
-the release page. It never downloads or installs anything by itself.
+the release page. The app never downloads or installs anything without a click.
 
 To update:
 
@@ -108,6 +108,10 @@ To update:
   are in that folder, so extract over it rather than into a new folder.
 
 Settings in `%APPDATA%\Thrum` are kept either way.
+
+A new version can need a newer VIIPER backend. The installer updates the one an
+earlier Thrum installed (a 5 MB download). After a zip update, or if that did
+not work, Thrum shows a notice with an **Update now** button.
 
 To move from the zip to the installer: if **Settings > Run at startup** is on,
 turn it off; exit Thrum; install; turn it back on in the installed Thrum; then

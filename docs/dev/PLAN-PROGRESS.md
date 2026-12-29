@@ -5065,3 +5065,45 @@ personas and `dualshock4`. An attempt that runs at the very moment the new
 device is created could still import it once under `localhost`; not seen.
 
 Suite: **1558 passed / 0 failed** (x64 Release, no filter), unchanged.
+
+## 2026-12-28 (night) — An older backend is updated together with Thrum
+
+**Defect origin.** A new version changed only the pin. The backend is in the
+user's folder, outside the program folder, so an earlier one stayed until
+somebody ran Install / Repair, and nothing said so. The pin of the entry above
+would have reached new users only.
+
+**What changed.** One decision in C# (`ViiperInstallerPolicy.DecideBackendUpdate`)
+and one new mode of the setup script (`-BackendOnly`), with two callers: the Thrum
+installer after it replaced the files, and a notice in the main window. The table
+of who is updated is in `docs/viiper-backend-upgrade-path.md`. Neither needs
+administrator rights or touches the driver.
+
+**Found while building it.** The first version put the previous backend back when
+the new one did not answer, but not when starting it threw, for example because
+antivirus software blocked it. It then reported the old one as still in place.
+The start is now guarded, and the test covers both.
+
+**Negative controls.** Ten deliberate breaks in a throwaway copy, among them the
+defect above, a pin missing from the list of earlier ones, the driver and in-use
+checks taken out, and `nowait` on the installer entry. Every one failed the test
+meant for it.
+
+**Tried for real on the development PC**, `usbip0980.1` to `usbip0980.3` both
+times, with the published download:
+
+- "Update now", clicked by the owner: about 11 s from the click to the restart of
+  Thrum, no administrator prompt. A real DualSense connected afterwards:
+  "VIIPER created virtual DualSense controller in 0.1 s", with audio endpoints on,
+  and it detached cleanly on exit.
+- The installer, built with Inno Setup 7.1.1 with its own id and name, silent and
+  for one user: the update step took 8.5 s, exit code 0, and no `viiper.exe` was
+  left running. A repeat run with nothing to do took 1.3 s and changed nothing.
+- The script on scratch folders: no backend, the pinned one, an unknown one, and a
+  wrong archive. Nothing was replaced in any of them.
+
+**Not proven.** An all-users installation (setup elevated, the update not), an
+upgrade over a real beta.3, an offline upgrade, and a signed build.
+They are in the VM list of `RELEASE-READINESS.md`, except the last.
+
+Suite: **1575 passed / 0 failed** (x64 Release, no filter), from 1558.

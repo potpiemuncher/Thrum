@@ -338,7 +338,8 @@ tried on a real controller; `RELEASE-READINESS.md` lists what to check.
 
 ### Backend, setup and network
 
-- Virtual controllers connect without a two-second wait: the pinned backend is a new build that attaches to 127.0.0.1 instead of `localhost`. Measured on the development PC: 2,032 ms before, 1.7 ms after (median of 8 attaches each). The build also ends the attach attempts an older backend left in the driver, which would plug the same controller in twice after an upgrade. An installed older backend stays until Install / Repair runs.
+- Virtual controllers connect without a two-second wait: the pinned backend is a new build that attaches to 127.0.0.1 instead of `localhost`. Measured on the development PC: 2,032 ms before, 1.7 ms after (median of 8 attaches each). The build also ends the attach attempts an older backend left in the driver, which would plug the same controller in twice after an upgrade.
+- An older backend is updated with Thrum: the installer replaces it after the program files (`Thrum.exe -viiperbackendupdate`, not elevated), and the main window offers "Update now" to everybody else. Before, a new version changed only the pin: the installed backend stayed until Install / Repair ran, and nothing said so. Only builds Thrum itself installed are replaced; other apps share the folder. A new backend that does not start is replaced by the previous one.
 - Virtual controllers come back by themselves after the backend was lost (tries after 1, 3 and 10 seconds), or one message says what to do.
 - Each virtual device remembers the backend process it was created on, so a restarted backend's new devices are not taken over or removed by old numbers.
 - The chosen output slot is used, and a dead permanent device is replaced.

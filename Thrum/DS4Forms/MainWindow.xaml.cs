@@ -91,6 +91,8 @@ namespace DS4WinWPF.DS4Forms
         private DispatcherTimer overviewProfileSaveTimer;
         private DispatcherTimer overviewStatusRefreshTimer;
         private NativePs5SetupViewModel nativePs5SetupVM;
+        private readonly ViiperBackendUpdateNoticeViewModel backendUpdateNotice =
+            new ViiperBackendUpdateNoticeViewModel();
         private int nativePs5RefreshRunning;
         private bool preserveSize = true;
         private Size oldSize;
@@ -149,6 +151,7 @@ namespace DS4WinWPF.DS4Forms
             nativePs5SetupVM = new NativePs5SetupViewModel(
                 settingsWrapVM.ViiperDriverStatus);
             nativePs5Sheet.DataContext = nativePs5SetupVM;
+            backendUpdateBanner.DataContext = backendUpdateNotice;
             mainWinVM.NativePs5.PropertyChanged += NativePs5_PropertyChanged;
             ViiperSetupManager.InstallerFinished += ViiperSetupManager_InstallerFinished;
             RefreshViiperStatusText();
@@ -2426,6 +2429,7 @@ Suspend support not enabled.", true);
             nativePs5Scrim.Visibility = Visibility.Visible;
             nativePs5Sheet.Visibility = Visibility.Visible;
             mainTabCon.IsEnabled = false;
+            backendUpdateBanner.IsEnabled = false;
             shellFooterPanel.IsEnabled = false;
 
             // 160 ms slide from the right edge, ease-out; the only motion
@@ -2456,6 +2460,7 @@ Suspend support not enabled.", true);
             nativePs5Sheet.Visibility = Visibility.Collapsed;
             nativePs5Scrim.Visibility = Visibility.Collapsed;
             mainTabCon.IsEnabled = true;
+            backendUpdateBanner.IsEnabled = true;
             shellFooterPanel.IsEnabled = true;
             mainWinVM.RefreshNativePs5();
             controllerOverviewControl.FocusNativePs5Switch();
@@ -2488,6 +2493,7 @@ Suspend support not enabled.", true);
         private void ViiperSetupManager_InstallerFinished(object sender,
             ViiperInstallerFinishedEventArgs e)
         {
+            backendUpdateNotice.IsBusy = false;
             nativePs5SetupVM.SetInstalling(false);
             nativePs5SetupVM.SetInstallMessage(e.Message);
             // The manager refreshed the readiness cache before raising this.
@@ -2784,6 +2790,23 @@ Suspend support not enabled.", true);
             ViiperSetupManager.LaunchInstaller(ViiperSetupManager.GetStatus(), this);
         }
 
+        private void BackendUpdateBtn_Click(object sender, RoutedEventArgs e)
+        {
+            bool launched = ViiperSetupManager.TryLaunchInstaller(
+                ViiperSetupManager.GetStatus(), this, out string message,
+                out MessageBoxImage image, backendUpdateNotice.BackendOnly);
+            // Until ViiperSetupManager_InstallerFinished.
+            backendUpdateNotice.IsBusy = launched;
+            if (message != null)
+            {
+                MessageBox.Show(this, message, "VIIPER setup",
+                    MessageBoxButton.OK, image);
+            }
+        }
+
+        private void BackendUpdateLaterBtn_Click(object sender, RoutedEventArgs e) =>
+            backendUpdateNotice.Dismiss();
+
         private void ViiperRefreshBtn_Click(object sender, RoutedEventArgs e)
         {
             RefreshViiperStatusText(recheckDriver: true);
@@ -2840,9 +2863,17 @@ Suspend support not enabled.", true);
                 // status line describe the same probe.
                 ViiperUnownedBackendReport backendReport =
                     ViiperSetupManager.AssessUnownedBackend(status.ServerRunning);
+                ViiperInstallerDecision<ViiperBackendUpdateAction> backendUpdate =
+                    ViiperBackendUpdate.Inspect(status.ViiperPath, unattended: false);
 
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
+                    if (backendUpdateNotice.Apply(backendUpdate))
+                    {
+                        AppLogger.LogToGui(backendUpdateNotice.Headline + ". " +
+                            backendUpdateNotice.Text, false);
+                    }
+
                     ApplyViiperStatusText(status);
                     ApplyViiperAutostart(autostart);
                     if (driverStatus != null)
@@ -3026,7 +3057,8 @@ Suspend support not enabled.", true);
                 return;
             }
 
-            viiperStatusText.Text = $"{status.DisplayText}. {status.ComponentSummary}.";
+            viiperStatusText.Text = $"{status.DisplayText}. {status.ComponentSummary}." +
+                backendUpdateNotice.StatusSuffix;
         }
 
         /// <summary>

@@ -830,6 +830,15 @@ namespace DS4WinWPF
                 exitApp = true;
                 Current.Shutdown(policyExitCode);
             }
+            else if (parser.ViiperBackendUpdate)
+            {
+                // The installer, as the signed-in user, never elevated. Also
+                // before the ControlService and any window.
+                int updateExitCode = DS4Windows.ViiperBackendUpdate.RunForInstaller();
+                runShutdown = false;
+                exitApp = true;
+                Current.Shutdown(updateExitCode);
+            }
             else if (parser.ReenableDevice)
             {
                 DS4Windows.DS4Devices.reEnableDevice(parser.DeviceInstanceId);

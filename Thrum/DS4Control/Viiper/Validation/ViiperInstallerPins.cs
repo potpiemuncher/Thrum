@@ -60,6 +60,23 @@ namespace DS4Windows
     }
 
     /// <summary>
+    /// A backend executable an earlier version of this product installed.
+    /// </summary>
+    public sealed class ViiperEarlierBackend
+    {
+        public ViiperEarlierBackend(string releaseLabel, string sha256)
+        {
+            ReleaseLabel = releaseLabel;
+            Sha256 = ViiperPinnedDownload.NormalizeDigest(sha256);
+        }
+
+        public string ReleaseLabel { get; }
+
+        /// <summary>Digest of the executable, not of the archive.</summary>
+        public string Sha256 { get; }
+    }
+
+    /// <summary>
     /// Which bundled component a pin describes.
     /// </summary>
     public enum ViiperInstallerComponent
@@ -353,6 +370,33 @@ namespace DS4Windows
         /// </summary>
         public const string ViiperBackendExpectedEmbeddedVersionStamp =
             "v0.1.2-usbip0980.3 (08b42c8)";
+
+        /// <summary>
+        /// Every backend executable this project pinned or published before
+        /// <see cref="ViiperBackend"/>. Only these are replaced without the
+        /// full setup (<see cref="ViiperInstallerPolicy.DecideBackendUpdate"/>):
+        /// the backend folder is shared with other apps that use VIIPER, so a
+        /// file that is not on this list may be somebody else's.
+        ///
+        /// <para>When the pin moves, the replaced pin goes on this list.
+        /// Without that, nobody who has it installed is offered the new
+        /// one.</para>
+        /// </summary>
+        public static IReadOnlyList<ViiperEarlierBackend> EarlierViiperBackends { get; } =
+            new[]
+            {
+                new ViiperEarlierBackend("v0.0.5",
+                    "3AD872D006DF2FC282E381A68B5A5B3C51E4DA3614D250AB3FDA1C272EF745D0"),
+                new ViiperEarlierBackend("v0.0.6",
+                    "90254E1352BFF7607DBEE0819F0750032F76C52CD9BF54150D21267224BA8F7A"),
+                new ViiperEarlierBackend("v0.1.2",
+                    "2EB92FF3E82ABE292E531B6D35B10341396BF2A83FFDE6532FAEC8374B48FB6A"),
+                new ViiperEarlierBackend("v0.1.2-usbip0980.1",
+                    "877050102C2D415561893ED9393955E4D6FEA50647AFE53FA69387EFFD4EB145"),
+                // Published, never pinned.
+                new ViiperEarlierBackend("v0.1.2-usbip0980.2",
+                    "5DC53B10B310E588B5B933094ACC174EEC4D822DAF088791583BA97DFBD10E28"),
+            };
 
         public static IReadOnlyList<ViiperPinnedDownload> All { get; } =
             new[] { UsbipWin2, ViiperBackend };

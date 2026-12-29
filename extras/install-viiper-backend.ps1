@@ -35,6 +35,17 @@
     Remove any pre-existing VIIPER logon entry (the HKCU Run value and/or the
     RunVIIPER task). Without this, an existing entry is only reported.
 
+.PARAMETER BackendOnly
+    Bring an installed VIIPER backend to the pinned release and leave the driver
+    alone. Needs no administrator rights: the backend is in the user's own
+    folder. Installs nothing where no backend is installed, replaces only a
+    backend an earlier version of Thrum installed, and puts it back when the new
+    one does not start.
+
+.PARAMETER Unattended
+    With -BackendOnly: nobody was asked, so a backend that may be serving
+    virtual controllers is not replaced. Passed by the Thrum installer.
+
 .PARAMETER AppExecutable
     Full path to the application executable that provides the installer policy.
     Defaults to the executable next to this script's parent folder. Setup
@@ -50,7 +61,9 @@
 
 .NOTES
     Exit codes: 0 success (driver pair validated), 1 refused or failed,
-    3 installed but validation deferred until Windows restarts.
+    3 installed but validation deferred until Windows restarts, 4 nothing
+    changed, restart Windows first. With -BackendOnly: 0 up to date, 5 not
+    updated and the installed backend is in place.
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
     Justification = 'Interactive console script: its status text is for the person running it, not pipeline output.')]
@@ -66,6 +79,8 @@
 param(
     [switch]$NoPause,
     [switch]$RemoveViiperAutostart,
+    [switch]$BackendOnly,
+    [switch]$Unattended,
     [string]$AppExecutable,
     [string]$UsbipInstallerFile,
     [string]$ViiperBackendFile
@@ -647,6 +662,82 @@ function Install-ViiperAtomically([string]$candidatePath,
     }
 }
 
+<#
+    Fetches, verifies and installs the pinned backend.
+#>
+function Install-PinnedViiper([hashtable]$pins, [string]$viiperPath) {
+    $archivePath = Join-Path $script:TempDir $pins['viiper.filename']
+    Get-VerifiedPinnedFile "viiper" $pins $archivePath $ViiperBackendFile
+    $extractionDir = Join-Path $script:TempDir "viiper-extracted"
+    $payload = Expand-AndVerifyViiperPayload $pins $archivePath $extractionDir
+    Install-ViiperAtomically $payload.ExecutablePath $payload.LicensesPath `
+        $viiperPath
+    if (-not $script:ViiperLeftInPlace) {
+        # Only when something was actually placed. On a re-run that found the
+        # verified payload already installed, saying "installed" would be false.
+        Write-SetupLog (
+            "VIIPER and its licenses.txt were installed to $script:InstallDir") Green
+    }
+}
+
+function Restore-PreviousViiper([string]$viiperPath) {
+    if (-not (Stop-ViiperProcess "restoring the previous backend")) {
+        throw "The new VIIPER did not start and could not be stopped, so the previous one could not be restored."
+    }
+
+    $licensesPath = Join-Path (Split-Path -Parent $viiperPath) "licenses.txt"
+    foreach ($path in @($viiperPath, $licensesPath)) {
+        if (Test-Path -LiteralPath "$path.previous") {
+            Copy-Item -LiteralPath "$path.previous" -Destination $path -Force
+        }
+    }
+}
+
+<#
+    -BackendOnly. The application decides whether there is something to replace.
+    Sets the exit code: 0 when the backend is up to date, 5
+    (ViiperInstallerPolicy.ScriptExitBackendNotUpdated) when it is not and the
+    installed one is in place.
+#>
+function Update-InstalledViiper([string]$viiperPath) {
+    Write-Step "Checking the installed VIIPER backend"
+    $policyArgs = @("backend-decision", "--path", $viiperPath)
+    if ($Unattended) { $policyArgs += "--unattended" }
+    $decision = Invoke-InstallerPolicy $policyArgs
+    $action = $decision.Data['action']
+    Write-SetupLog $decision.Data['summary']
+
+    $script:ExitCode = 5
+    if ($action -in @("NotInstalled", "Current")) {
+        $script:ExitCode = 0
+        return
+    }
+    if ($action -ne "Update") { return }
+
+    $pins = (Invoke-InstallerPolicy @("pins")).Data
+    Write-Step "Updating VIIPER"
+    Install-PinnedViiper $pins $viiperPath
+
+    Write-Step "Verification"
+    $started = $false
+    try { $started = Start-AndVerifyViiper $viiperPath $pins }
+    catch { Write-SetupLog "Starting it failed: $($_.Exception.Message)" Yellow }
+    if ($started) {
+        # Thrum never stops a backend that it did not start, so this one would
+        # stay until Windows restarts. Thrum starts its own when it needs one.
+        [void](Stop-ViiperProcess "handing over to Thrum")
+        $script:ExitCode = 0
+        Write-SetupLog "The VIIPER backend is up to date." Green
+        return
+    }
+
+    $script:ExitCode = 1
+    Restore-PreviousViiper $viiperPath
+    $script:ExitCode = 5
+    Write-SetupLog (
+        "The new VIIPER did not start, so the previous one was restored.") Yellow
+}
+
 function Get-RunningViiperProcess {
     try {
         Get-CimInstance Win32_Process -Filter "Name='viiper.exe'" -ErrorAction SilentlyContinue
@@ -792,18 +883,34 @@ function Start-AndVerifyViiper([string]$viiperPath, [hashtable]$pins) {
 }
 
 try {
-    if (-not (Test-Administrator)) {
+    $elevated = Test-Administrator
+    if (-not $elevated -and -not $BackendOnly) {
         throw "Administrator permission is required. Launch setup from Thrum so Windows can request it automatically."
     }
 
     New-Item -ItemType Directory -Path $script:InstallDir -Force | Out-Null
-    New-AdminOnlyFolder $script:TempDir
+    if ($elevated) {
+        New-AdminOnlyFolder $script:TempDir
+    }
+    else {
+        # Nothing here runs with more rights than the user's other programs
+        # have, so there is nothing to protect the folder from.
+        $script:TempDir = Join-Path ([IO.Path]::GetTempPath()) (
+            Split-Path -Leaf $script:TempDir)
+        New-Item -ItemType Directory -Path $script:TempDir | Out-Null
+    }
     Write-SetupLog ""
     Write-SetupLog "Thrum VIIPER virtual controller setup" Green
-    Write-SetupLog "Installing or repairing VIIPER and usbip-win2."
+    if ($BackendOnly) { Write-SetupLog "Updating the VIIPER backend only." }
+    else { Write-SetupLog "Installing or repairing VIIPER and usbip-win2." }
 
     $script:AppExecutable = Resolve-AppExecutable $AppExecutable
     Write-SetupLog "Verification helper: $script:AppExecutable"
+
+    if ($BackendOnly) {
+        Update-InstalledViiper (Join-Path $script:InstallDir "viiper.exe")
+    }
+    else {
 
     Write-Step "Pinned packages"
     $pins = (Invoke-InstallerPolicy @("pins")).Data
@@ -918,18 +1025,7 @@ try {
 
     Write-Step "Installing VIIPER"
     $viiperPath = Join-Path $script:InstallDir "viiper.exe"
-    $archivePath = Join-Path $script:TempDir $pins['viiper.filename']
-    Get-VerifiedPinnedFile "viiper" $pins $archivePath $ViiperBackendFile
-    $extractionDir = Join-Path $script:TempDir "viiper-extracted"
-    $payload = Expand-AndVerifyViiperPayload $pins $archivePath $extractionDir
-    Install-ViiperAtomically $payload.ExecutablePath $payload.LicensesPath `
-        $viiperPath
-    if (-not $script:ViiperLeftInPlace) {
-        # Only when something was actually placed. On a re-run that found the
-        # verified payload already installed, saying "installed" would be false.
-        Write-SetupLog (
-            "VIIPER and its licenses.txt were installed to $script:InstallDir") Green
-    }
+    Install-PinnedViiper $pins $viiperPath
 
     Write-Step "Startup behaviour"
     # No autostart entry is created here, by either mechanism. Thrum starts the
@@ -996,9 +1092,14 @@ try {
     }
 
     } # end: not RestartBeforeUpgrade
+    } # end: not BackendOnly
 }
 catch {
-    $script:ExitCode = 1
+    # A backend-only run that stopped early has replaced nothing, or has put the
+    # previous files back. 1 stays 1: there restoring them failed.
+    if (-not $BackendOnly -or $script:ExitCode -ne 1) {
+        $script:ExitCode = if ($BackendOnly) { 5 } else { 1 }
+    }
     Write-Host ""
     Write-SetupLog "Setup could not finish: $($_.Exception.Message)" Red
     Write-SetupLog "Details were saved to $script:LogPath" Yellow

@@ -375,6 +375,18 @@ repair, then use the driver card's **Re-check** after an external change. If the
 package is unvalidated, the card lists what could not be confirmed. Thrum
 intentionally fails closed rather than accepting an unknown or merely signed package.
 
+### "VIIPER backend update" above the pages
+
+The installed backend is older than the one this version of Thrum uses. **Update
+now** downloads it, checks it, replaces the old one and restarts Thrum; virtual
+controllers disconnect meanwhile. It needs no administrator rights. If the new
+backend does not start, the old one is put back. When the driver has to be
+updated too, the button is **Install / Repair** and Windows asks for permission.
+**Later** hides the notice until Thrum starts again.
+
+A backend that Thrum did not install, for example another app's own build, is
+never replaced this way. **Settings > VIIPER Virtual Controller Support** says so.
+
 If the recognized driver is experimental, read and accept **Use virtual
 controllers (experimental kernel driver)**. The virtual-audio checkbox does not
 affect whether a virtual controller can be created. It is on by default, and you

@@ -33,6 +33,9 @@ needs administrator rights was run.
    it is still there only once a minute later. The folder
    `C:\ProgramData\Thrum-VIIPER-Setup-*` is closed to users and gone afterwards.
 3. Installer upgrade over beta.3; a custom exe name in a per-user installation.
+   The upgrade also moves the backend from `usbip0980.1` to the pinned build.
+   Once offline: the installation still finishes, and Thrum shows the backend
+   notice when it starts.
 4. The release workflow with a throwaway tag.
 5. HidHide with and without `HidHideOwnership.txt`.
 
@@ -461,6 +464,7 @@ them. Tick each item; note the controller and connection.
 - [ ] U6 Delete `Auto Profiles.xml` only; the wizard reruns and your settings and profiles survive.
 - [ ] U7 Game Bar compatibility on: Process Monitor shows about one Thrum.exe launch a second while idle, not six.
 - [ ] U8 Update check: with a newer release published, the dialog opens the release page; "Skip this version" keeps it quiet.
+- [ ] U11 With an older backend installed (upgrade from the zip), the "VIIPER backend update" notice is above every page. Later hides it until the next start. Update now needs no UAC prompt, restarts Thrum, and the notice is gone; a virtual controller works afterwards.
 - [ ] U9 Keyboard only: reach Start/Stop, the profile list and Settings with Tab; Narrator reads the main buttons.
 - [ ] U10 Uninstall per README (installer and zip); nothing of Thrum left running or starting at logon.
 

@@ -7,8 +7,9 @@
 ; Installs for all users in Program Files by default: one UAC prompt, during
 ; setup only. The first page also offers an installation for the current user
 ; only, in %LOCALAPPDATA%\Programs, which needs no administrator rights.
-; Thrum itself is never started elevated from here: "Launch Thrum" on the last
-; page starts it as the signed-in user (runasoriginaluser).
+; Thrum itself is never started elevated from here: the backend update and
+; "Launch Thrum" on the last page start it as the signed-in user
+; (runasoriginaluser).
 
 #ifndef AppVersion
   #error Define AppVersion, for example /DAppVersion=0.9.0-beta.3
@@ -88,6 +89,12 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
+; The VIIPER backend is in the signed-in user's folder, not in {app}, and each
+; Thrum version works best with the build it names. This updates one that an
+; earlier Thrum installed (a 5 MB download), and does nothing where there is
+; none. It has no window and cannot make this setup fail; if it does not
+; succeed, Thrum offers the update when it starts.
+Filename: "{app}\{#AppExeName}"; Parameters: "-viiperbackendupdate"; StatusMsg: "Updating the VIIPER backend..."; Flags: runasoriginaluser
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallDelete]

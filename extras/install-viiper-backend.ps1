@@ -76,6 +76,9 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
     Scope = 'Function', Target = 'New-AdminOnlyFolder',
     Justification = 'Private helper of a setup script that runs as one elevated unit and offers no -WhatIf.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+    Scope = 'Function', Target = 'Update-InstalledViiper',
+    Justification = 'Private helper of a setup script that runs as one unit and offers no -WhatIf.')]
 param(
     [switch]$NoPause,
     [switch]$RemoveViiperAutostart,
@@ -665,9 +668,10 @@ function Install-ViiperAtomically([string]$candidatePath,
 <#
     Fetches, verifies and installs the pinned backend.
 #>
-function Install-PinnedViiper([hashtable]$pins, [string]$viiperPath) {
+function Install-PinnedViiper([hashtable]$pins, [string]$viiperPath,
+        [string]$providedArchive) {
     $archivePath = Join-Path $script:TempDir $pins['viiper.filename']
-    Get-VerifiedPinnedFile "viiper" $pins $archivePath $ViiperBackendFile
+    Get-VerifiedPinnedFile "viiper" $pins $archivePath $providedArchive
     $extractionDir = Join-Path $script:TempDir "viiper-extracted"
     $payload = Expand-AndVerifyViiperPayload $pins $archivePath $extractionDir
     Install-ViiperAtomically $payload.ExecutablePath $payload.LicensesPath `
@@ -699,10 +703,11 @@ function Restore-PreviousViiper([string]$viiperPath) {
     (ViiperInstallerPolicy.ScriptExitBackendNotUpdated) when it is not and the
     installed one is in place.
 #>
-function Update-InstalledViiper([string]$viiperPath) {
+function Update-InstalledViiper([string]$viiperPath, [bool]$nobodyAsked,
+        [string]$providedArchive) {
     Write-Step "Checking the installed VIIPER backend"
     $policyArgs = @("backend-decision", "--path", $viiperPath)
-    if ($Unattended) { $policyArgs += "--unattended" }
+    if ($nobodyAsked) { $policyArgs += "--unattended" }
     $decision = Invoke-InstallerPolicy $policyArgs
     $action = $decision.Data['action']
     Write-SetupLog $decision.Data['summary']
@@ -716,7 +721,7 @@ function Update-InstalledViiper([string]$viiperPath) {
 
     $pins = (Invoke-InstallerPolicy @("pins")).Data
     Write-Step "Updating VIIPER"
-    Install-PinnedViiper $pins $viiperPath
+    Install-PinnedViiper $pins $viiperPath $providedArchive
 
     Write-Step "Verification"
     $started = $false
@@ -908,7 +913,8 @@ try {
     Write-SetupLog "Verification helper: $script:AppExecutable"
 
     if ($BackendOnly) {
-        Update-InstalledViiper (Join-Path $script:InstallDir "viiper.exe")
+        Update-InstalledViiper (Join-Path $script:InstallDir "viiper.exe") `
+            $Unattended $ViiperBackendFile
     }
     else {
 
@@ -1025,7 +1031,7 @@ try {
 
     Write-Step "Installing VIIPER"
     $viiperPath = Join-Path $script:InstallDir "viiper.exe"
-    Install-PinnedViiper $pins $viiperPath
+    Install-PinnedViiper $pins $viiperPath $ViiperBackendFile
 
     Write-Step "Startup behaviour"
     # No autostart entry is created here, by either mechanism. Thrum starts the

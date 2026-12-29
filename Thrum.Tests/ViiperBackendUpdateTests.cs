@@ -241,7 +241,6 @@ namespace Thrum.Tests
                 "Install-ViiperAtomically", "Restore-PreviousViiper",
             }, @"
 $BackendOnly = $true
-$Unattended = $true
 $script:TempDir = $PSScriptRoot
 $installed = Join-Path $PSScriptRoot 'installed'
 New-Item -ItemType Directory $installed | Out-Null
@@ -257,8 +256,10 @@ function Invoke-InstallerPolicy([string[]]$policyArgs) {
     $script:asked = $policyArgs -join ' '
     return @{ ExitCode = 0; Data = @{ action = $script:action; summary = 's' } }
 }
-function Get-VerifiedPinnedFile {
+function Get-VerifiedPinnedFile([string]$component, [hashtable]$pins,
+        [string]$destination, [string]$providedPath) {
     $script:calls += 'fetch '
+    $script:provided = $providedPath
     if ($script:case -eq 'offline') { throw 'offline' }
 }
 function Expand-AndVerifyViiperPayload {
@@ -290,10 +291,14 @@ foreach ($test in 'NotInstalled', 'Current', 'LeaveUnrecognised', 'DriverNeedsSe
     $script:ExitCode = 0
     Set-Content $exe 'old'
     Set-Content $licenses 'old'
-    try { Update-InstalledViiper $exe }
+    try { Update-InstalledViiper $exe $true 'given.zip' }
     catch { . $mainCatch }
     ""$($test): $script:ExitCode $(Get-Content $exe) $(Get-Content $licenses) $script:calls"".Trim()
 }
+$script:asked.Replace($exe, 'EXE')
+$script:provided
+$script:action = 'Current'
+Update-InstalledViiper $exe $false ''
 $script:asked.Replace($exe, 'EXE')");
 
             Assert.AreEqual(string.Join("\n",
@@ -311,7 +316,9 @@ $script:asked.Replace($exe, 'EXE')");
                 "Update silent: 5 old old fetch stop start stop",
                 "Update blocked: 5 old old fetch stop start stop",
                 "Update stuck: 1 new new fetch stop start stop",
-                "backend-decision --path EXE --unattended"),
+                "backend-decision --path EXE --unattended",
+                "given.zip",
+                "backend-decision --path EXE"),
                 output.Replace("\r\n", "\n"));
         }
 

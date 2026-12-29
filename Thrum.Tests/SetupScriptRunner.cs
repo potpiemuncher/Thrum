@@ -32,6 +32,9 @@ namespace Thrum.Tests
                 string file = Path.Combine(folder, "run.ps1");
                 File.WriteAllText(file, $@"
 $ErrorActionPreference = 'Stop'
+# As the script does. Tests started from PowerShell 7 hand its module folders
+# down, and Windows PowerShell cannot load Get-Acl or Get-FileHash from there.
+$env:PSModulePath = ""$PSHOME\Modules""
 # No program of this PC may be found through these.
 $env:ProgramFiles = '{folder}'
 $env:PATH = ""$env:SystemRoot\System32""

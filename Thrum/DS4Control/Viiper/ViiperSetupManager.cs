@@ -516,6 +516,29 @@ namespace DS4Windows
             return process.ExitCode;
         }
 
+        /// <summary>
+        /// Asked before the restart after setup. The main window closes an open
+        /// profile editor here, and answers false when the person stays in it.
+        /// It cannot wait for the window to close: from Shutdown on, WPF closes
+        /// every window whatever the answer is.
+        /// </summary>
+        internal static Func<bool> ConfirmRestart { get; set; }
+
+        /// <returns>True when the app is restarting.</returns>
+        internal static bool RestartAfterSetup(Func<bool> confirm,
+            Func<bool> restart)
+        {
+            if (confirm?.Invoke() == false)
+            {
+                AppLogger.LogToGui(ProductInfo.ProductName +
+                    " was not restarted, because a profile is still being " +
+                    "edited. Restart it when you are done.", false);
+                return false;
+            }
+
+            return restart();
+        }
+
         private static int restartAllowed;
 
         /// <summary>
@@ -586,7 +609,7 @@ namespace DS4Windows
                     new ViiperInstallerFinishedEventArgs(report.Succeeded,
                         logMessage, refreshed));
 
-                if (restartNow && RequestRestart())
+                if (restartNow && RestartAfterSetup(ConfirmRestart, RequestRestart))
                 {
                     return;
                 }

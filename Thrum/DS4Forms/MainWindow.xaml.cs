@@ -154,6 +154,7 @@ namespace DS4WinWPF.DS4Forms
             backendUpdateBanner.DataContext = backendUpdateNotice;
             mainWinVM.NativePs5.PropertyChanged += NativePs5_PropertyChanged;
             ViiperSetupManager.InstallerFinished += ViiperSetupManager_InstallerFinished;
+            ViiperSetupManager.ConfirmRestart = CloseEditorBeforeRestart;
             RefreshViiperStatusText();
             logvm = new LogViewModel(App.rootHub);
             //logListView.ItemsSource = logvm.LogItems;
@@ -866,16 +867,29 @@ Suspend support not enabled.", true);
         private void TrayIconVM_RequestShutdown(object sender, EventArgs e)
         {
             contextclose = true;
+            ShowWindowForUnsavedChanges();
+            this.Close();
+        }
+
+        /// <summary>
+        /// Closing asks about unsaved changes. A window cannot be shown while it
+        /// is closing, so it comes back first.
+        /// </summary>
+        private void ShowWindowForUnsavedChanges()
+        {
             if (editor?.HasUnsavedChanges == true &&
                 (!IsVisible || WindowState == WindowState.Minimized))
             {
-                // Closing asks about the changes. A window cannot be shown while
-                // it is closing, so it comes back first.
-                TrayIconVM_RequestOpen(sender, e);
+                TrayIconVM_RequestOpen(this, EventArgs.Empty);
                 Activate();
             }
+        }
 
-            this.Close();
+        /// <returns>False when the person chose to stay in the editor.</returns>
+        private bool CloseEditorBeforeRestart()
+        {
+            ShowWindowForUnsavedChanges();
+            return editor == null || editor.TryClose();
         }
 
         private void UpdateLastStatusMessage(object sender, DS4Windows.DebugEventArgs e)
@@ -1701,10 +1715,13 @@ Suspend support not enabled.", true);
                 return;
             }
 
+            // A restart after setup is on its way whatever is answered here, so
+            // it does not ask whether to disconnect the controllers.
             WindowCloseOutcome outcome = UnsavedChangesFlow.CloseWindow(
                 ViiperOutDevice.ShutdownInProgress,
                 () => editor == null || editor.TryClose(),
-                contextclose, Global.CloseMini, ConfirmClose);
+                contextclose || PendingApplicationRestart.Current.IsRequested,
+                Global.CloseMini, ConfirmClose);
             // Exit was answered either way. Left set after a Cancel, the next X
             // would close Thrum without asking.
             contextclose = false;
@@ -1724,6 +1741,7 @@ Suspend support not enabled.", true);
         private void MainDS4Window_Closed(object sender, EventArgs e)
         {
             ViiperSetupManager.InstallerFinished -= ViiperSetupManager_InstallerFinished;
+            ViiperSetupManager.ConfirmRestart = null;
             CancelBoundedHotplugRecovery();
             overviewProfileSaveTimer.Stop();
             overviewStatusRefreshTimer.Stop();

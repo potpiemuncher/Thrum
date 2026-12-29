@@ -418,6 +418,40 @@ $script:asked.Replace($exe, 'EXE')");
                 "the driver was not looked at by setup");
         }
 
+        // ------------------------------------------------------- the restart --
+
+        /// <summary>
+        /// The notice is above the profile editor too. WPF ignores a Cancel once
+        /// the shutdown has begun, so the question comes before it.
+        /// </summary>
+        [TestMethod]
+        public void StayingInTheEditorStopsTheRestartAfterSetup()
+        {
+            int restarts = 0;
+            Func<bool> restart = () => { restarts++; return true; };
+
+            Assert.IsFalse(ViiperSetupManager.RestartAfterSetup(() => false, restart));
+            Assert.AreEqual(0, restarts);
+
+            Assert.IsTrue(ViiperSetupManager.RestartAfterSetup(() => true, restart));
+            Assert.IsTrue(ViiperSetupManager.RestartAfterSetup(null, restart));
+            Assert.AreEqual(2, restarts);
+            Assert.IsFalse(ViiperSetupManager.RestartAfterSetup(() => true, () => false),
+                "nothing to restart: the caller still reports the setup result");
+        }
+
+        [TestMethod]
+        public void TheMainWindowAsksBeforeTheRestartAndNotDuringIt()
+        {
+            string window = File.ReadAllText(DS4WindowsTests.UiSource.PathOf(
+                "Thrum", "DS4Forms", "MainWindow.xaml.cs"));
+
+            StringAssert.Contains(window,
+                "ViiperSetupManager.ConfirmRestart = CloseEditorBeforeRestart;");
+            StringAssert.Contains(window,
+                "contextclose || PendingApplicationRestart.Current.IsRequested,");
+        }
+
         private static string Earlier =>
             ViiperInstallerPins.EarlierViiperBackends[0].Sha256;
 

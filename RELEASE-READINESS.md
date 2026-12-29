@@ -5,8 +5,11 @@
 **Verdict: play-test on a real controller before a release.** The fixes from
 the review of the released beta.3 are merged on one branch and listed in
 [CHANGES-REVIEW.md](CHANGES-REVIEW.md#beta-3-review-2026-12-28). Build 0
-warnings, 1,558 tests pass. No fix was tried on a controller, and nothing that
-needs administrator rights was run.
+warnings, 1,577 tests pass. A play session of about 1 h 35 min with a
+DualSense over Bluetooth in Native PS5 mode, two games, had one connection
+throughout, no errors and no dropped haptics (build `70542e6` on the pinned
+backend). The other checks below are open, and nothing that needs administrator
+rights was run.
 
 ### Check with a controller, most important first
 

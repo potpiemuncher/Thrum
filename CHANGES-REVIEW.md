@@ -285,8 +285,9 @@ A guided pass on the owner's PC (Bluetooth DualSense, Native PS5 mode, virtual a
 
 A review of the released 0.9.0-beta.3 (`ab439f4`), followed by fixes for what
 it found, including the October audit findings that were still live. Each area
-was fixed on its own branch and merged with a full test run. Nothing here was
-tried on a real controller; `RELEASE-READINESS.md` lists what to check.
+was fixed on its own branch and merged with a full test run. One play
+session over Bluetooth went well; `RELEASE-READINESS.md` lists what is still to
+be checked.
 
 ### Shutdown and saving
 
@@ -340,6 +341,7 @@ tried on a real controller; `RELEASE-READINESS.md` lists what to check.
 
 - Virtual controllers connect without a two-second wait: the pinned backend is a new build that attaches to 127.0.0.1 instead of `localhost`. Measured on the development PC: 2,032 ms before, 1.7 ms after (median of 8 attaches each). The build also ends the attach attempts an older backend left in the driver, which would plug the same controller in twice after an upgrade.
 - An older backend is updated with Thrum: the installer replaces it after the program files (`Thrum.exe -viiperbackendupdate`, not elevated), and the main window offers "Update now" to everybody else. Before, a new version changed only the pin: the installed backend stayed until Install / Repair ran, and nothing said so. Only builds Thrum itself installed are replaced; other apps share the folder. A new backend that does not start is replaced by the previous one.
+- The restart after setup asks about unsaved profile changes before it begins, so Cancel keeps the editor open. It used to ask while Thrum was already closing, when Cancel lost the changes, and to ask whether to disconnect the controllers, when No was ignored.
 - Virtual controllers come back by themselves after the backend was lost (tries after 1, 3 and 10 seconds), or one message says what to do.
 - Each virtual device remembers the backend process it was created on, so a restarted backend's new devices are not taken over or removed by old numbers.
 - The chosen output slot is used, and a dead permanent device is replaced.
@@ -355,4 +357,4 @@ tried on a real controller; `RELEASE-READINESS.md` lists what to check.
 - Only the Thrum folder is packed, and the zip must match its file list. The installer removes files the new version no longer has.
 - Workflow actions are pinned to commits. The release is built by a job that can only read the repository; a small second job checks the files and publishes them.
 
-Build 0 warnings; 1,558 tests pass (1,208 before the review).
+Build 0 warnings; 1,577 tests pass (1,208 before the review).

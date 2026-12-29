@@ -5107,3 +5107,13 @@ upgrade over a real beta.3, an offline upgrade, and a signed build.
 They are in the VM list of `RELEASE-READINESS.md`, except the last.
 
 Suite: **1575 passed / 0 failed** (x64 Release, no filter), from 1558.
+
+**Review before the merge.** The restart after "Update now" went through
+`Application.Shutdown`, where WPF ignores a Cancel. With a profile open, Cancel on
+the unsaved-changes question lost the edits, and with a controller connected
+Thrum asked whether to disconnect it and restarted whatever the answer was. The
+editor is now asked before the shutdown begins, and staying in it means no
+restart. Found by reading: the live run above had no controller connected and no
+profile open. The fix has unit tests and was not tried live.
+
+Suite: **1577 passed / 0 failed** (x64 Release, no filter).

@@ -74,7 +74,7 @@ MIT
         https://github.com/Yellow-Dog-Man/RNNoise.Net
 
 BSD-3-Clause
-    Concentus 2.2.2 — Concentus.dll
+    Concentus 2.2.3 — Concentus.dll
         Managed Opus implementation. Copyright held by various parties including
         Skype Limited, Xiph.Org Foundation, CSIRO, Microsoft Corporation,
         Jean-Marc Valin, Gregory Maxwell, Mark Borgerding, Timothy B. Terriberry
@@ -91,7 +91,7 @@ Published by Microsoft, MIT
     System.Management 7.0.2 — System.Management.dll
     Microsoft.Windows.SDK.NET.dll — Windows SDK projections shipped with the
         net10.0-windows target framework.
-    Microsoft.Windows.CsWin32 0.3.106 — build-time source generator only
+    Microsoft.Windows.CsWin32 0.3.371 — build-time source generator only
         (PrivateAssets=all); no assembly is redistributed.
 
 

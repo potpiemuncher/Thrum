@@ -1214,6 +1214,7 @@ namespace DS4Windows
             twoStageMode = DEFAULT_TRIG_MODE;
             hipFireMS = DEFAULT_HIP_TIME;
             triggerEffect = DEFAULT_TRIGGER_EFFECT;
+            effectSettings = new InputDevices.TriggerEffectSettings();
             TwoStageModeChanged?.Invoke(this, EventArgs.Empty);
             TriggerEffectChanged?.Invoke(this, EventArgs.Empty);
         }

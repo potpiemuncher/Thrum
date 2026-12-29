@@ -114,7 +114,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
             keyType = settings.keyType;
         }
 
-        public void SaveAction(SpecialAction action, bool edit = false)
+        public bool SaveAction(SpecialAction action, bool edit = false)
         {
             string uaction = null;
             if (keyType.HasFlag(DS4KeyType.Toggle))
@@ -126,7 +126,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
                 }
             }
 
-            Global.SaveAction(action.name, action.controls, 4,
+            return Global.SaveAction(action.name, action.controls, 4,
                 $"{value}{(keyType.HasFlag(DS4KeyType.ScanCode) ? " Scan Code" : "")}", edit,
                 extras: !string.IsNullOrEmpty(uaction) ? $"{uaction}\n{action.ucontrols}" : "");
         }
@@ -141,13 +141,15 @@ namespace DS4WinWPF.DS4Forms.ViewModels.SpecialActions
 
             if (value == 0)
             {
-                valueErrors.Add("No key defined");
+                valid = false;
+                valueErrors.Add("Select a key first, then save again.");
                 errors["Value"] = valueErrors;
                 RaiseErrorsChanged("Value");
             }
             if (keyType.HasFlag(DS4KeyType.Toggle) && string.IsNullOrEmpty(action.ucontrols))
             {
-                toggleErrors.Add("No unload triggers specified");
+                valid = false;
+                toggleErrors.Add("A toggled key also needs a trigger that releases it. Choose Set Unload Trigger, pick one, then save again.");
                 errors["UnloadError"] = toggleErrors;
                 RaiseErrorsChanged("UnloadError");
             }

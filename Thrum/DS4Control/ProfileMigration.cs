@@ -17,9 +17,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Xml;
+using DS4WinWPF.DS4Control.DTOXml;
 
 namespace DS4Windows
 {
@@ -198,7 +200,8 @@ namespace DS4Windows
 
         struct MigrationSettings0004
         {
-            public const double DEFAULT_SMOOTH_WEIGHT = 0.5;
+            // The file holds a percentage.
+            public const double DEFAULT_SMOOTH_WEIGHT = 50.0;
 
             public bool hasGyroMouseSmoothing;
             public bool hasGyroMouseSmoothingWeight;
@@ -238,7 +241,7 @@ namespace DS4Windows
                 }
 
                 xmlWriter.WriteStartElement("SmoothingWeight");
-                xmlWriter.WriteValue(gyroSmoothSettings.gyroMouseSmoothingWeight.ToString());
+                xmlWriter.WriteValue(gyroSmoothSettings.gyroMouseSmoothingWeight.ToString(CultureInfo.InvariantCulture));
                 xmlWriter.WriteEndElement();
 
                 // </GyroMouseSmoothingSettings>
@@ -262,7 +265,7 @@ namespace DS4Windows
                 }
 
                 xmlWriter.WriteStartElement("SmoothingWeight");
-                xmlWriter.WriteValue(gyroSmoothSettings.gyroMouseStickSmoothingWeight.ToString());
+                xmlWriter.WriteValue(gyroSmoothSettings.gyroMouseStickSmoothingWeight.ToString(CultureInfo.InvariantCulture));
                 xmlWriter.WriteEndElement();
 
                 // </GyroMouseStickSmoothingSettings>
@@ -307,7 +310,7 @@ namespace DS4Windows
                         {
                             gyroSmoothSettings.hasGyroMouseSmoothingWeight = true;
                             string weight = profileReader.ReadElementContentAsString();
-                            double.TryParse(weight, out gyroSmoothSettings.gyroMouseSmoothingWeight);
+                            XmlDataUtilities.TryParseDecimal(weight, out gyroSmoothSettings.gyroMouseSmoothingWeight);
                             readNext = false;
                             break;
                         }
@@ -323,7 +326,7 @@ namespace DS4Windows
                         {
                             gyroSmoothSettings.hasGyroMouseStickSmoothingWeight = true;
                             string weight = profileReader.ReadElementContentAsString();
-                            double.TryParse(weight, out gyroSmoothSettings.gyroMouseStickSmoothingWeight);
+                            XmlDataUtilities.TryParseDecimal(weight, out gyroSmoothSettings.gyroMouseStickSmoothingWeight);
                             readNext = false;
                             break;
                         }

@@ -458,7 +458,7 @@ namespace DS4Windows
                     applyCalibs(ref currentYaw, ref currentPitch, ref currentRoll, ref AccelX, ref AccelY, ref AccelZ);
 
                 var triggerActive = App.rootHub.touchPad[device].IsGyroTriggerActive(GyroOutMode.Controls);
-                if (Global.UseDs3PitchRollSim && triggerActive)
+                if (Global.UseDs3PitchRollSim[device] && triggerActive)
                 {
                     _simulatePitchRoll.PushSample(AccelX, AccelY, AccelZ, state.totalMicroSec);
                     _simulatePitchRoll.GetPitchRoll(ref currentPitch, ref currentRoll);

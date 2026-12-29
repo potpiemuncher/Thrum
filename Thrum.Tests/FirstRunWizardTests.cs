@@ -385,24 +385,67 @@ namespace DS4WindowsTests
             Assert.IsTrue(wizard.Steps.All(step => step.CanAdvance));
         }
 
-        [TestMethod]
-        public void BackendInstallUsesExistingEffectThenRechecksGate()
+        private static FirstRunBackendStepViewModel OpenBackendStep(
+            FakeWizardEffects effects)
         {
-            var effects = new FakeWizardEffects();
             var wizard = new FirstRunWizardViewModel(effects,
                 appDataConfigPristine: true);
 
             wizard.Advance();
             wizard.Advance();
             wizard.Advance();
-            var backend = (FirstRunBackendStepViewModel)wizard.CurrentStep;
+            return (FirstRunBackendStepViewModel)wizard.CurrentStep;
+        }
+
+        [TestMethod]
+        public void BackendStepFollowsSetupToItsEndAndCannotStartItTwice()
+        {
+            var effects = new FakeWizardEffects();
+            FirstRunBackendStepViewModel backend = OpenBackendStep(effects);
+
+            backend.InstallOrRepair();
             backend.InstallOrRepair();
 
-            CollectionAssert.AreEqual(new[]
+            Assert.AreEqual(1, effects.Events.Count(e => e == "launch-viiper"));
+            Assert.IsTrue(backend.IsInstalling);
+            Assert.IsFalse(backend.CanInstall);
+            Assert.AreEqual("Installing…", backend.SetupButtonText);
+            Assert.IsTrue(backend.HasSetupMessage);
+            Assert.IsTrue(backend.CanAdvance, "Setup must not hold up the wizard.");
+
+            effects.StatusToReturn = new ViiperPrerequisiteStatus
             {
-                "launch-viiper",
-                "read-viiper:True",
-            }, effects.Events.TakeLast(2).ToArray());
+                ViiperInstalled = true,
+                UsbipInstalled = true,
+                ServerRunning = true,
+            };
+            effects.FinishInstaller(succeeded: true, "VIIPER is installed.");
+
+            Assert.IsFalse(backend.IsInstalling);
+            Assert.AreEqual("VIIPER is installed.", backend.SetupMessage);
+            Assert.AreEqual("VIIPER is ready", backend.SetupButtonText);
+            Assert.IsFalse(effects.HasInstallerListener);
+        }
+
+        [TestMethod]
+        public void BackendStepOffersSetupAgainWhenItFailedOrDidNotStart()
+        {
+            var effects = new FakeWizardEffects { InstallerStarts = false };
+            FirstRunBackendStepViewModel backend = OpenBackendStep(effects);
+
+            backend.InstallOrRepair();
+
+            Assert.IsTrue(backend.CanInstall);
+            Assert.AreEqual("Not started.", backend.SetupMessage);
+            Assert.IsFalse(effects.HasInstallerListener);
+
+            effects.InstallerStarts = true;
+            backend.InstallOrRepair();
+            effects.FinishInstaller(succeeded: false, "Setup failed.");
+
+            Assert.IsTrue(backend.CanInstall);
+            Assert.AreEqual("Setup failed.", backend.SetupMessage);
+            Assert.AreEqual("Install / Repair VIIPER", backend.SetupButtonText);
         }
 
         [TestMethod]
@@ -552,11 +595,24 @@ namespace DS4WindowsTests
                 return StatusToReturn;
             }
 
+            public bool InstallerStarts { get; set; } = true;
+
+            public event EventHandler<ViiperInstallerFinishedEventArgs>
+                ViiperInstallerFinished;
+
+            public bool HasInstallerListener => ViiperInstallerFinished != null;
+
+            public void FinishInstaller(bool succeeded, string message) =>
+                ViiperInstallerFinished?.Invoke(this,
+                    new ViiperInstallerFinishedEventArgs(succeeded, message,
+                        StatusToReturn));
+
             public bool LaunchViiperInstaller(
-                ViiperPrerequisiteStatus status)
+                ViiperPrerequisiteStatus status, out string message)
             {
                 Events.Add("launch-viiper");
-                return true;
+                message = InstallerStarts ? null : "Not started.";
+                return InstallerStarts;
             }
 
             public bool ViiperExperimentalAcknowledged { get; private set; }

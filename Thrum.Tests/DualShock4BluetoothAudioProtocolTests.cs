@@ -282,13 +282,14 @@ namespace DS4WindowsTests
                     output));
             }
 
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int index = 0; index < 1000; index++)
+            long allocated = HotPathAllocation.PerRound(() =>
             {
-                Assert.IsTrue(encoder.Encode(left, right, configuration,
-                    output));
-            }
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                for (int index = 0; index < 1000; index++)
+                {
+                    Assert.IsTrue(encoder.Encode(left, right, configuration,
+                        output));
+                }
+            });
             Assert.IsTrue(allocated < 1024,
                 $"Realtime SBC encoding allocated {allocated} bytes.");
         }

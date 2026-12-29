@@ -119,7 +119,7 @@ namespace DS4WinWPF.DS4Control
 
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetWindowPlacement(IntPtr hWnd, out WINDOWPLACEMENT lpwndpl);
+        private static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
 
         private const int SW_SHOWNORMAL = 1;
         private const int SW_SHOWMINIMIZED = 2;
@@ -156,15 +156,28 @@ namespace DS4WinWPF.DS4Control
             }
         }
 
-        internal static RECT GetPlacement(MainWindow mainWindow)
+        /// <returns>False when Windows did not answer. The rectangle is empty
+        /// then and must not be saved as the window's size or place.</returns>
+        internal static bool TryGetPlacement(MainWindow mainWindow, out RECT normalPosition)
         {
             if (mainWindowHandle == IntPtr.Zero)
             {
                 mainWindowHandle = new WindowInteropHelper(mainWindow).Handle;
             }
 
-            GetWindowPlacement(mainWindowHandle, out var placement);
-            return placement.NormalPosition;
+            return TryGetPlacement(mainWindowHandle, out normalPosition);
+        }
+
+        internal static bool TryGetPlacement(IntPtr windowHandle, out RECT normalPosition)
+        {
+            // Windows asks for the length here too, not only when setting.
+            var placement = new WINDOWPLACEMENT()
+            {
+                Length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)),
+            };
+            bool result = GetWindowPlacement(windowHandle, ref placement);
+            normalPosition = placement.NormalPosition;
+            return result;
         }
     }
 }

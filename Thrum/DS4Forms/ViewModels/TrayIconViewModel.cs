@@ -209,13 +209,16 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             contextMenu.Items.Clear();
             ItemCollection items = contextMenu.Items;
             MenuItem item;
-            int idx = 0;
 
             using (ReadLocker locker = new ReadLocker(_colLocker))
             {
-                foreach (ControllerHolder holder in controllerList)
+                // The slot number, not the place in this list: they differ as
+                // soon as a lower slot is empty.
+                List<ControllerHolder> holders = new List<ControllerHolder>(controllerList);
+                holders.Sort((a, b) => a.Index.CompareTo(b.Index));
+                foreach (ControllerHolder holder in holders)
                 {
-                    DS4Device currentDev = holder.Device;
+                    int idx = holder.Index;
                     item = new MenuItem() { Header = $"Controller {idx + 1}" };
                     item.Tag = idx;
                     //item.ContextMenu = new ContextMenu();
@@ -238,26 +241,22 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                     }
 
                     items.Add(item);
-                    idx++;
                 }
 
                 item = new MenuItem() { Header = "Disconnect Menu" };
-                idx = 0;
-                foreach (ControllerHolder holder in controllerList)
+                foreach (ControllerHolder holder in holders)
                 {
                     DS4Device tempDev = holder.Device;
                     if (tempDev.Synced && !tempDev.Charging)
                     {
-                        MenuItem subitem = new MenuItem() { Header = $"Disconnect Controller {idx + 1}" };
+                        MenuItem subitem = new MenuItem() { Header = $"Disconnect Controller {holder.Index + 1}" };
                         subitem.Click += DisconnectMenuItem_Click;
-                        subitem.Tag = idx;
+                        subitem.Tag = holder.Index;
                         item.Items.Add(subitem);
                     }
-
-                    idx++;
                 }
 
-                if (idx == 0)
+                if (holders.Count == 0)
                 {
                     item.IsEnabled = false;
                 }
@@ -297,7 +296,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         {
             MenuItem item = sender as MenuItem;
             int idx = Convert.ToInt32(item.Tag);
-            ControllerHolder holder = GetControllerHolderByListIndex(idx);
+            ControllerHolder holder = GetControllerHolderBySlot(idx);
             if (holder == null)
             {
                 return;
@@ -314,7 +313,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         {
             MenuItem item = sender as MenuItem;
             int idx = Convert.ToInt32(item.Tag);
-            ControllerHolder holder = GetControllerHolderByListIndex(idx);
+            ControllerHolder holder = GetControllerHolderBySlot(idx);
             DS4Device tempDev = holder?.Device;
             if (tempDev != null && tempDev.Synced && !tempDev.Charging)
             {
@@ -337,11 +336,9 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             List<ControllerHolder> holders = new List<ControllerHolder>();
             using (ReadLocker slotLocker = new ReadLocker(controlService.slotManager.CollectionLocker))
             {
-                int idx = 0;
-                foreach (DS4Device currentDev in controlService.slotManager.ControllerColl)
+                foreach (KeyValuePair<int, DS4Device> slot in controlService.slotManager.ControllerDict)
                 {
-                    holders.Add(new ControllerHolder(currentDev, idx));
-                    idx++;
+                    holders.Add(new ControllerHolder(slot.Value, slot.Key));
                 }
             }
 
@@ -442,11 +439,11 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             PopulateToolText();
         }
 
-        private ControllerHolder GetControllerHolderByListIndex(int idx)
+        private ControllerHolder GetControllerHolderBySlot(int slot)
         {
             using (ReadLocker locker = new ReadLocker(_colLocker))
             {
-                return idx >= 0 && idx < controllerList.Count ? controllerList[idx] : null;
+                return controllerList.Find(holder => holder.Index == slot);
             }
         }
 

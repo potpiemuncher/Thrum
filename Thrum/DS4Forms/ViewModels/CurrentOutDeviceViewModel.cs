@@ -357,6 +357,8 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         private void OutSlotDevice_CurrentInputBoundChanged(object sender, EventArgs e)
         {
             BoundInputChanged?.Invoke(this, EventArgs.Empty);
+            InputSlotNumChanged?.Invoke(this, EventArgs.Empty);
+            InputSlotDisplayStringChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private void OutSlotDevice_PermanentTypeChanged(object sender, EventArgs e)

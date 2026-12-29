@@ -10,22 +10,13 @@ DualSense haptic feedback, forwards adaptive-trigger effects, and adds a
 fail-closed driver-safety layer that refuses to run virtual-device features on
 a kernel driver package it cannot positively identify.
 
-Two caveats on that paragraph, because it describes intent and the current
-release falls short of it in two known ways:
-
-- **Virtual DualSense output did not work in beta 1.** The shipped build asked
-  its VIIPER v0.0.6 backend for a device name it no longer registered
-  (`unknown device type: dualsense`); Xbox 360 output worked. Beta 2 fixes that
-  with the V5-first negotiation and moves the pinned pair to usbip-win2 0.9.8.0
-  and this project's build of VIIPER v0.1.2 for it — see
-  `docs/viiper-backend-upgrade-path.md` for why a fork build and what was
-  validated.
-- **Native PS5 mode gives the full "plugged-in" DualSense feel.** Games see a
-  virtual DualSense with adaptive triggers and rumble, and, through the virtual
-  pad's audio endpoints, game-authored haptics and the pad's speaker, relayed to
-  the pad over Bluetooth or USB. The endpoints are on by default with usbip-win2
-  0.9.8.0 and can be turned off in setup step 4 or Settings. Bluetooth has had
-  daily use on real hardware; USB has not (issue #65).
+**Native PS5 mode gives the full "plugged-in" DualSense feel.** Games see a
+virtual DualSense with adaptive triggers and rumble, and, through the virtual
+pad's audio endpoints, game-authored haptics and the pad's speaker, relayed to
+the pad over Bluetooth or USB. The endpoints are on by default with usbip-win2
+0.9.8.0 and can be turned off in setup step 4 or Settings. Over Bluetooth, game
+haptics have had daily use on real hardware. Game haptics over USB, and the
+speaker over either, are not confirmed on real hardware yet.
 
 ## Using Thrum
 
@@ -97,7 +88,7 @@ runtime.
 ### Updating
 
 Thrum checks for a new release once a day and, if there is one, offers to open
-the release page. It never downloads or installs anything by itself.
+the release page. The app never downloads or installs anything without a click.
 
 To update:
 
@@ -108,6 +99,11 @@ To update:
   are in that folder, so extract over it rather than into a new folder.
 
 Settings in `%APPDATA%\Thrum` are kept either way.
+
+A new version can need a newer VIIPER backend. From the first release after
+v0.9.0-beta.3, the installer updates the one an earlier Thrum installed (a 5 MB
+download). After a zip update, or if that did not work, Thrum shows a notice
+with an **Update now** button.
 
 To move from the zip to the installer: if **Settings > Run at startup** is on,
 turn it off; exit Thrum; install; turn it back on in the installed Thrum; then
@@ -133,10 +129,13 @@ Thrum does not send your audio, microphone, controller input or settings
 anywhere. Audio Haptics, speaker and microphone passthrough are processed on
 your PC and go only to your controller or to the virtual controller on your PC.
 
-The only thing Thrum fetches from the internet is the list of releases from
-GitHub, once a day, to tell you about updates. The network features you can
-turn on yourself (OSC, the DSU motion server, OpenRGB) send controller state,
-never audio.
+On its own, Thrum fetches only the list of releases from GitHub, once a day, to
+tell you about updates. Setup, **Update now** and Thrum's installer download the
+components they install, see [What setup may install](#what-setup-may-install).
+The network features you can turn on yourself (OSC and the DSU motion server)
+send controller state, never audio. The OSC server also takes commands, so apps
+on this PC can press buttons through it. Other devices on your network can do
+that only if you turn on **Accept messages from other devices** as well.
 
 The VIIPER backend listens for its virtual-USB and API connections on this
 PC only (127.0.0.1), so other computers on your network cannot reach the
@@ -193,7 +192,7 @@ hardware and — deliberately at equal length — what is not.
 To publish the same self-contained package from source:
 
 ```powershell
-dotnet publish .\Thrum\Thrum.csproj -c Release -r win-x64 --self-contained true
+dotnet publish .\Thrum\Thrum.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64
 ```
 
 ## User guide
@@ -229,15 +228,16 @@ Full third-party attribution is in [`NOTICE.txt`](NOTICE.txt).
 ## Driver safety
 
 Virtual controllers on Windows require a kernel driver. VIIPER's is
-`usbip-win2`, and the Thrum maintainers classify every currently published
-release of it as **experimental**, not production-approved.
+`usbip-win2`, and the Thrum maintainers classify every release of it they know
+as **experimental**, not production-approved.
 
-This is not a formality. A request-lifetime race in `usbip-win2` has been
-reproduced and confirmed at source level: virtual **USB audio endpoint**
-teardown can overlap in-flight isochronous completions, corrupting kernel heap
-and producing bugchecks `0xA` / `0x139`. Controller-only emulation (no audio,
-mic, or advanced-haptics endpoints) does not exercise that path. The defect is
-filed upstream as usbip-win2 issue #181.
+This is not a formality. Release 0.9.7.8 could corrupt kernel memory when a
+virtual **USB audio endpoint** was in use, and crash Windows with bugchecks such
+as `0xA` and `0x139` (usbip-win2 issue #181). Controller-only
+emulation, without audio, microphone or advanced-haptics endpoints, does not
+reach that code. usbip-win2 0.9.8.0, released on 2026-09-07, is the first release
+with the maintainer's fix and with the hardening Thrum contributed (PR #182).
+It is the release Thrum's setup installs.
 
 Thrum's response is a **read-only driver diagnostic**, already present in this
 tree (`Thrum/DS4Control/Viiper/Validation/`, entry point
@@ -248,19 +248,16 @@ and no install or teardown. Its verdict is fail-closed: a package the manifest
 does not list is treated as unvalidated, never as acceptable. "Signed" is not
 "kernel-safe"; the manifest decides admission, not the signature.
 
-That diagnostic **is** wired into a runtime gate, and has been since Phase 2 —
-this paragraph previously said it was future work, contradicting the opening
-section of this very file. Virtual-device creation is refused until the
-experimental driver is explicitly acknowledged, and the audio-class features
-that reach the known race are default-off behind a second flag
-(`ViiperExperimentalAcknowledged`, `AllowExperimentalAudioEndpoints`; both
-default false). Both were validated in the VM and are exercised on every run.
+That diagnostic is wired into a runtime gate. No virtual device is created until
+you accept the experimental driver (`ViiperExperimentalAcknowledged`, off by
+default). Virtual audio endpoints have a switch of their own
+(`AllowExperimentalAudioEndpoints`, on by default), and the gate refuses them on
+a driver release without the fix, whatever the switch says. One gap is known:
+virtual DualShock 4 output creates audio endpoints even with that switch off
+(issue #95).
 
-What remains genuinely future work is **production approval**, which stays
-blocked until an upstream release carries the fix. Our fix for the corruption is
-merged upstream as usbip-win2 PR #182, alongside the maintainer's own root-cause
-fix — but no released build contains either, so every published release is still
-classed experimental and the gate still reports `Production approved: no`.
+**Production approval** is still outstanding: no release in the manifest has it,
+so the diagnostics report `Production approved: no`.
 
 Crash dumps from this ecosystem contain kernel memory. Read
 [`SECURITY.md`](SECURITY.md) before reporting a crash, and never attach a dump

@@ -66,6 +66,27 @@ namespace DS4Windows
         private long nextCaptureReopenTick;
         private int captureCheckRunning;
         private Timer captureWatchTimer;
+        // The virtual controller behind the last wired request. Its USB/IP
+        // port is read at every attempt, because it is only known once the
+        // backend has attached it and it changes when it is attached again.
+        private ViiperOutDevice lastCaptureSource;
+        private int captureUsbipPort = -1;
+        private bool captureIsVirtualController;
+        // Set when the source would be the controller's own speaker. Waiting
+        // does not help, so this is not reported as starting.
+        private bool captureIsOwnSpeaker;
+        private long captureMissingSince = -1;
+        private bool captureMissingLogged;
+        // Wired starts whose controller speaker is not there yet.
+        private readonly WiredStartRequest[] pendingWiredStarts =
+            new WiredStartRequest[ControllerCount];
+        private readonly bool[] reportedGameHaptics = new bool[ControllerCount];
+
+        /// <summary>
+        /// Raised on a timer thread when <see cref="CarriesGameHaptics"/> no
+        /// longer gives the answer it last gave for a slot.
+        /// </summary>
+        internal event Action<int> GameHapticsRelayChanged;
 
         public ControllerRuntimeLaneState GetStatus(int slot)
         {
@@ -76,9 +97,24 @@ namespace DS4Windows
 
             lock (syncRoot)
             {
-                if (slots[slot] != null || bluetoothSlots[slot] != null)
+                if (bluetoothSlots[slot] != null)
                 {
                     return ControllerRuntimeLaneState.Ready;
+                }
+
+                if (slots[slot] != null)
+                {
+                    // An open speaker without a source plays nothing.
+                    return capture != null
+                        ? ControllerRuntimeLaneState.Ready
+                        : captureIsOwnSpeaker
+                            ? ControllerRuntimeLaneState.Unavailable
+                            : WaitingStateSince(captureMissingSince);
+                }
+
+                if (pendingWiredStarts[slot] != null)
+                {
+                    return WaitingStateSince(pendingWiredStarts[slot].WaitingSince);
                 }
 
                 if (startFailed[slot])
@@ -92,11 +128,46 @@ namespace DS4Windows
             }
         }
 
+        private static ControllerRuntimeLaneState WaitingStateSince(long since) =>
+            ControllerAudioEndpointSelector.WaitingState(
+                since < 0 ? 0 : Environment.TickCount64 - since);
+
+        /// <summary>
+        /// True while a wired controller gets the game's haptics from the
+        /// virtual controller. A source or a controller endpoint without
+        /// haptics channels (3 and 4) cannot carry them.
+        /// </summary>
+        internal bool CarriesGameHaptics(int slot)
+        {
+            if (slot < 0 || slot >= slots.Length)
+            {
+                return false;
+            }
+
+            lock (syncRoot)
+            {
+                return reportedGameHaptics[slot] = RelaysGameHaptics(slots[slot]);
+            }
+        }
+
+        private bool RelaysGameHaptics(SlotPlayback playback) =>
+            playback != null && capture != null && captureFormat != null &&
+            // One capture serves every wired controller. Do not play one
+            // controller's game haptics in another one's hands.
+            ReferenceEquals(playback.CaptureSource, lastCaptureSource) &&
+            WiredControllerFrameMapper.CanRelayHaptics(
+                playback.RelayGameHaptics, captureIsVirtualController,
+                captureFormat.Channels, playback.OutputChannels);
+
+        /// <param name="relayGameHaptics">True when the game drives haptics
+        /// through the virtual controller. Only used for a wired controller;
+        /// over Bluetooth the haptics have their own carrier.</param>
         public void Start(int slot, DualSenseDevice dualSenseDevice, byte speakerVolume,
             DualSenseSpeakerCompression speakerCompression, byte speakerBassBoost,
             string requestedCaptureEndpointId, string requestedSpeakerEndpointId,
             OutContType emulatedControllerType,
-            ViiperOutDevice directSpeakerSource = null)
+            ViiperOutDevice directSpeakerSource = null,
+            bool relayGameHaptics = false)
         {
             if (slot < 0 || slot >= slots.Length)
             {
@@ -116,16 +187,35 @@ namespace DS4Windows
                 return;
             }
 
-            requestedCaptureEndpointId ??= string.Empty;
-            requestedSpeakerEndpointId ??= string.Empty;
+            StartWired(new WiredStartRequest(slot, dualSenseDevice, speakerVolume,
+                requestedCaptureEndpointId ?? string.Empty,
+                requestedSpeakerEndpointId ?? string.Empty,
+                GetEndpointKind(emulatedControllerType), directSpeakerSource,
+                relayGameHaptics), retry: false);
+        }
+
+        private void StartWired(WiredStartRequest request, bool retry)
+        {
+            int slot = request.Slot;
+            byte speakerVolume = request.SpeakerVolume;
+            string requestedCaptureEndpointId = request.CaptureEndpointId;
             lock (bluetoothStartGates[slot])
             {
                 DualSenseBluetoothSpeakerPassthrough bluetoothPlayback;
                 lock (syncRoot)
                 {
-                    if (disposed)
+                    if (disposed ||
+                        (retry && !ReferenceEquals(pendingWiredStarts[slot], request)))
                     {
                         return;
+                    }
+
+                    pendingWiredStarts[slot] = null;
+                    if (!retry)
+                    {
+                        // The user or a profile asked again: look right away.
+                        captureReopenFailures = 0;
+                        Volatile.Write(ref nextCaptureReopenTick, 0);
                     }
 
                     bluetoothPlayback = bluetoothSlots[slot];
@@ -152,13 +242,18 @@ namespace DS4Windows
                             return;
                         }
 
-                        MMDevice endpoint = FindControllerEndpoint(slot,
-                            requestedSpeakerEndpointId);
+                        MMDevice endpoint = FindControllerEndpoint(request,
+                            logFailure: !retry);
                         if (endpoint == null)
                         {
-                            AppLogger.LogToGui(
-                                "DualSense audio passthrough could not find a controller speaker endpoint.",
-                                true);
+                            if (!retry)
+                            {
+                                AppLogger.LogToGui(
+                                    "The wired controller's speaker is not available yet. Thrum keeps looking for it.",
+                                    true);
+                            }
+
+                            WaitForWiredController(request);
                             playbackToDispose = slots[slot];
                             slots[slot] = null;
                             if (!slots.Any(item => item != null))
@@ -174,9 +269,11 @@ namespace DS4Windows
                             StringComparison.Ordinal))
                         {
                             slots[slot].SpeakerVolume = speakerVolume;
+                            slots[slot].SetHapticsSource(request.RelayGameHaptics,
+                                request.CaptureSource);
                             EnsureCaptureStarted(requestedCaptureEndpointId,
-                                endpoint.ID,
-                                GetEndpointKind(emulatedControllerType));
+                                endpoint.ID, request.EndpointKind,
+                                request.CaptureSource);
                             return;
                         }
                         else
@@ -201,10 +298,13 @@ namespace DS4Windows
                             output.Play();
 
                             slots[slot] = new SlotPlayback(endpoint.ID, output,
-                                provider, outputFormat, speakerVolume);
+                                provider, outputFormat, speakerVolume,
+                                request.Device);
+                            slots[slot].SetHapticsSource(request.RelayGameHaptics,
+                                request.CaptureSource);
                             EnsureCaptureStarted(requestedCaptureEndpointId,
-                                endpoint.ID,
-                                GetEndpointKind(emulatedControllerType));
+                                endpoint.ID, request.EndpointKind,
+                                request.CaptureSource);
                             AppLogger.LogToGui(
                                 $"DualSense audio passthrough started for controller {slot + 1}: {endpoint.FriendlyName}",
                                 false);
@@ -254,6 +354,8 @@ namespace DS4Windows
                 {
                     playback = slots[slot];
                     slots[slot] = null;
+                    pendingWiredStarts[slot] = null;
+                    reportedGameHaptics[slot] = false;
 
                     bluetoothPlayback = bluetoothSlots[slot];
                     bluetoothSlots[slot] = null;
@@ -284,6 +386,8 @@ namespace DS4Windows
                 {
                     playbacks[i] = slots[i];
                     slots[i] = null;
+                    pendingWiredStarts[i] = null;
+                    reportedGameHaptics[i] = false;
                     bluetoothPlaybacks[i] = bluetoothSlots[i];
                     bluetoothSlots[i] = null;
                     bluetoothStartPending[i] = false;
@@ -323,6 +427,7 @@ namespace DS4Windows
                 {
                     playbacks[i] = slots[i];
                     slots[i] = null;
+                    pendingWiredStarts[i] = null;
                     bluetoothPlaybacks[i] = bluetoothSlots[i];
                     bluetoothSlots[i] = null;
                     bluetoothStartPending[i] = false;
@@ -380,6 +485,7 @@ namespace DS4Windows
 
                     usbPlayback = slots[slot];
                     slots[slot] = null;
+                    pendingWiredStarts[slot] = null;
                     if (!slots.Any(item => item != null))
                     {
                         StopCapture();
@@ -535,18 +641,27 @@ namespace DS4Windows
             }
         }
 
+        private void EnsureWatchTimer()
+        {
+            captureWatchTimer ??= new Timer(_ => WatchWiredPassthrough(), null,
+                1000, 1000);
+        }
+
         private void EnsureCaptureStarted(string requestedCaptureEndpointId,
-            string speakerEndpointId, ControllerAudioEndpointKind endpointKind)
+            string speakerEndpointId, ControllerAudioEndpointKind endpointKind,
+            ViiperOutDevice captureSource)
         {
             requestedCaptureEndpointId ??= string.Empty;
             speakerEndpointId ??= string.Empty;
             lastRequestedCaptureEndpointId = requestedCaptureEndpointId;
             lastSpeakerEndpointId = speakerEndpointId;
             lastRequestedEndpointKind = endpointKind;
-            captureWatchTimer ??= new Timer(_ => CheckCaptureSource(), null,
-                1000, 1000);
+            lastCaptureSource = captureSource;
+            int usbipPort = captureSource?.DirectSpeakerUsbipPort ?? -1;
+            EnsureWatchTimer();
 
             if (capture != null && captureEndpointKind == endpointKind &&
+                captureUsbipPort == usbipPort &&
                 string.Equals(captureEndpointId, requestedCaptureEndpointId, StringComparison.Ordinal))
             {
                 return;
@@ -554,6 +669,9 @@ namespace DS4Windows
 
             StopCapture();
             captureLost = false;
+            captureUsbipPort = usbipPort;
+            bool ownSpeakerLogged = captureIsOwnSpeaker;
+            captureIsOwnSpeaker = false;
 
             if (ProcessLoopbackWaveCapture.TryParseAutomaticEndpointId(
                     requestedCaptureEndpointId, out int automaticSlot))
@@ -596,7 +714,8 @@ namespace DS4Windows
             }
 
             MMDevice sourceEndpoint = FindCaptureEndpoint(requestedCaptureEndpointId,
-                speakerEndpointId, endpointKind);
+                speakerEndpointId, endpointKind, usbipPort,
+                out bool sourceIsVirtualController);
             bool expectsControllerEndpoint =
                 string.Equals(requestedCaptureEndpointId,
                     AutoDetectGameAudioEndpointId, StringComparison.Ordinal) ||
@@ -604,20 +723,44 @@ namespace DS4Windows
                     endpointKind != ControllerAudioEndpointKind.Any);
             if (sourceEndpoint == null && expectsControllerEndpoint)
             {
-                AppLogger.LogToGui(
-                    "Emulated controller audio endpoint is not available yet. Waiting for the virtual controller to enumerate.",
-                    true);
-                return;
-            }
+                if (!captureMissingLogged)
+                {
+                    captureMissingLogged = true;
+                    AppLogger.LogToGui(
+                        "Emulated controller audio endpoint is not available yet. Waiting for the virtual controller to enumerate.",
+                        true);
+                }
 
-            if (sourceEndpoint == null && string.IsNullOrEmpty(requestedCaptureEndpointId) && DefaultEndpointMatches(speakerEndpointId))
-            {
-                AppLogger.LogToGui("DualSense audio passthrough cannot capture from the same endpoint it is playing to.", true);
+                // Windows adds the virtual controller's audio device seconds
+                // after the controller itself. This used to give up here.
+                captureLost = true;
+                if (captureMissingSince < 0)
+                {
+                    captureMissingSince = Environment.TickCount64;
+                }
+
                 return;
             }
 
             int defaultGeneration = DefaultRenderEndpointWatcher.Generation;
+            // Every source that ends up on the default device, not only the
+            // empty setting: "system audio" with the controller as the default
+            // output fed the speaker its own sound.
+            if (sourceEndpoint == null && DefaultEndpointMatches(speakerEndpointId))
+            {
+                if (!ownSpeakerLogged)
+                {
+                    AppLogger.LogToGui("The controller is the Windows default output, so its own sound cannot be the source for its speaker. Pick another default output in Windows, or another audio source in Thrum.", true);
+                }
+
+                captureIsOwnSpeaker = true;
+                // Look again when Windows switches the default output.
+                captureDefaultGeneration = defaultGeneration;
+                return;
+            }
+
             capture = sourceEndpoint != null ? new WasapiLoopbackCapture(sourceEndpoint) : new WasapiLoopbackCapture();
+            captureIsVirtualController = sourceIsVirtualController;
             captureDefaultGeneration = sourceEndpoint == null ? defaultGeneration : -1;
             captureEndpointId = requestedCaptureEndpointId;
             captureEndpointKind = endpointKind;
@@ -638,6 +781,8 @@ namespace DS4Windows
             try
             {
                 capture.StartRecording();
+                captureMissingSince = -1;
+                captureMissingLogged = false;
             }
             catch
             {
@@ -654,6 +799,7 @@ namespace DS4Windows
             captureDefaultGeneration = -1;
             captureEndpointId = string.Empty;
             captureEndpointKind = ControllerAudioEndpointKind.Any;
+            captureIsVirtualController = false;
 
             if (oldCapture == null)
             {
@@ -663,19 +809,15 @@ namespace DS4Windows
             oldCapture.DataAvailable -= Capture_DataAvailable;
             oldCapture.RecordingStopped -= Capture_RecordingStopped;
 
-            try
-            {
-                oldCapture.StopRecording();
-            }
-            catch { }
-
             // Every caller holds syncRoot, and Dispose joins the capture
             // thread, which can be blocked on syncRoot inside
             // Capture_DataAvailable: disposing here deadlocked both threads
             // (a speaker-passthrough restart or profile change hung for good).
-            // Dispose once the caller has released the lock.
+            // Dispose once the caller has released the lock. StopRecording
+            // goes with it, because an app capture joins its thread there.
             Task.Run(() =>
             {
+                try { oldCapture.StopRecording(); } catch { }
                 try { oldCapture.Dispose(); } catch { }
             });
         }
@@ -693,6 +835,89 @@ namespace DS4Windows
             if (e.Exception != null)
             {
                 AppLogger.LogToGui($"The audio source for the DualSense speaker stopped ({e.Exception.Message}). Thrum reconnects when it is available again.", true);
+            }
+        }
+
+        private void WaitForWiredController(WiredStartRequest request)
+        {
+            long now = Environment.TickCount64;
+            if (request.WaitingSince < 0)
+            {
+                request.WaitingSince = now;
+            }
+
+            request.Attempts++;
+            request.NextAttempt = now +
+                ControllerAudioEndpointSelector.RetryDelayMilliseconds(
+                    now - request.WaitingSince);
+            pendingWiredStarts[request.Slot] = request;
+            EnsureWatchTimer();
+        }
+
+        // Timer thread, once a second.
+        private void WatchWiredPassthrough()
+        {
+            try
+            {
+                CheckCaptureSource();
+                RetryPendingWiredStarts();
+                WatchGameHaptics();
+            }
+            catch (Exception ex)
+            {
+                // Nothing above a timer callback catches this; it would end
+                // the app.
+                AppLogger.LogToGui($"Wired controller audio check failed: {ex.Message}", true);
+            }
+        }
+
+        private void RetryPendingWiredStarts()
+        {
+            long now = Environment.TickCount64;
+            for (int slot = 0; slot < pendingWiredStarts.Length; slot++)
+            {
+                WiredStartRequest request;
+                lock (syncRoot)
+                {
+                    request = pendingWiredStarts[slot];
+                    if (disposed || request == null || now < request.NextAttempt)
+                    {
+                        continue;
+                    }
+
+                    // A search can take longer than a timer period.
+                    request.NextAttempt = long.MaxValue;
+                }
+
+                StartWired(request, retry: true);
+            }
+        }
+
+        private void WatchGameHaptics()
+        {
+            long now = Environment.TickCount64;
+            for (int slot = 0; slot < slots.Length; slot++)
+            {
+                bool changed;
+                lock (syncRoot)
+                {
+                    if (disposed)
+                    {
+                        return;
+                    }
+
+                    // A game that went silent sends no more audio, so the
+                    // capture callback cannot end the hold on its own.
+                    slots[slot]?.ReleaseIdleHaptics(now);
+                    bool relays = RelaysGameHaptics(slots[slot]);
+                    changed = relays != reportedGameHaptics[slot];
+                    reportedGameHaptics[slot] = relays;
+                }
+
+                if (changed)
+                {
+                    GameHapticsRelayChanged?.Invoke(slot);
+                }
             }
         }
 
@@ -725,6 +950,8 @@ namespace DS4Windows
                     if (disposed || !slots.Any(item => item != null))
                     {
                         captureLost = false;
+                        captureMissingSince = -1;
+                        captureMissingLogged = false;
                         return;
                     }
 
@@ -732,15 +959,34 @@ namespace DS4Windows
                     try
                     {
                         EnsureCaptureStarted(lastRequestedCaptureEndpointId,
-                            lastSpeakerEndpointId, lastRequestedEndpointKind);
+                            lastSpeakerEndpointId, lastRequestedEndpointKind,
+                            lastCaptureSource);
                     }
                     catch (Exception)
                     {
                     }
 
-                    if (capture == null)
+                    if (capture == null && captureIsOwnSpeaker && !captureLost)
+                    {
+                        // Only another default output helps, and that has its
+                        // own trigger above.
+                        captureReopenFailures = 0;
+                    }
+                    else if (capture == null && captureMissingLogged)
                     {
                         captureLost = true;
+                        Volatile.Write(ref nextCaptureReopenTick,
+                            now + ControllerAudioEndpointSelector.
+                                RetryDelayMilliseconds(now - captureMissingSince));
+                    }
+                    else if (capture == null)
+                    {
+                        captureLost = true;
+                        if (captureMissingSince < 0)
+                        {
+                            captureMissingSince = now;
+                        }
+
                         captureReopenFailures = Math.Min(captureReopenFailures + 1, 6);
                         Volatile.Write(ref nextCaptureReopenTick,
                             now + (1000L << captureReopenFailures));
@@ -777,13 +1023,66 @@ namespace DS4Windows
 
                 foreach (SlotPlayback slot in slots)
                 {
-                    slot?.WriteFromCapture(e.Buffer, frames, captureFormat);
+                    slot?.WriteFromCapture(e.Buffer, frames, captureFormat,
+                        RelaysGameHaptics(slot));
                 }
             }
         }
 
-        private MMDevice FindControllerEndpoint(int slot, string requestedSpeakerEndpointId)
+        internal static ControllerEndpointCandidate DescribeControllerEndpoint(
+            MMDevice endpoint,
+            ControllerAudioEndpointKind preferredKind = ControllerAudioEndpointKind.Any)
         {
+            string interfacePath = GetEndpointProperty(endpoint,
+                PropertyKeys.PKEY_Device_InterfaceKey);
+            int pathStart = interfacePath.IndexOf(@"\\?\",
+                StringComparison.Ordinal);
+            if (pathStart > 0)
+            {
+                interfacePath = interfacePath.Substring(pathStart);
+            }
+
+            ControllerEndpointAncestry ancestry =
+                ControllerEndpointAncestry.Unresolved;
+            int usbipPort = -1;
+            if (!string.IsNullOrEmpty(interfacePath) &&
+                Global.TryResolveUsbIpWin2Device(interfacePath,
+                    out bool usbIpAncestor, out int endpointPort))
+            {
+                ancestry = usbIpAncestor ? ControllerEndpointAncestry.Usbip :
+                    ControllerEndpointAncestry.Physical;
+                usbipPort = usbIpAncestor ? endpointPort : -1;
+            }
+
+            return new ControllerEndpointCandidate(endpoint.ID,
+                ClassifyEndpoint(endpoint), ancestry, usbipPort,
+                EndpointScore(endpoint, preferredKind, null));
+        }
+
+        /// <summary>
+        /// The virtual controller's own playback device: the one a game plays
+        /// its controller audio and haptics to. Null while Windows has not
+        /// added it yet.
+        /// </summary>
+        internal static MMDevice FindVirtualControllerEndpoint(
+            MMDeviceEnumerator enumerator, ControllerAudioEndpointKind kind,
+            int usbipPort, string playbackEndpointId = null)
+        {
+            List<MMDevice> endpoints = enumerator
+                .EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
+                .Where(IsControllerAudioEndpoint).ToList();
+            int index = ControllerAudioEndpointSelector.PickVirtual(
+                endpoints.Select(endpoint =>
+                    DescribeControllerEndpoint(endpoint, kind)).ToList(),
+                kind, usbipPort, playbackEndpointId);
+            return index >= 0 ? endpoints[index] : null;
+        }
+
+        private MMDevice FindControllerEndpoint(WiredStartRequest request,
+            bool logFailure)
+        {
+            int slot = request.Slot;
+            string requestedSpeakerEndpointId = request.SpeakerEndpointId;
             HashSet<string> usedIds = slots
                 .Where((item, index) => item != null && index != slot)
                 .Select(item => item.EndpointId)
@@ -797,20 +1096,44 @@ namespace DS4Windows
                     MMDevice requested = enumerator.GetDevice(requestedSpeakerEndpointId);
                     if (requested.State == DeviceState.Active && !usedIds.Contains(requested.ID))
                     {
-                        return requested;
+                        if (!IsDualSenseEndpoint(requested) ||
+                            DescribeControllerEndpoint(requested).Ancestry !=
+                                ControllerEndpointAncestry.Usbip)
+                        {
+                            return requested;
+                        }
+
+                        if (logFailure)
+                        {
+                            AppLogger.LogToGui("The selected controller speaker belongs to the virtual controller. Thrum uses the real controller's speaker instead.", true);
+                        }
                     }
                 }
                 catch
                 {
-                    AppLogger.LogToGui("Selected DualSense speaker endpoint was not found. Falling back to auto-detect.", true);
+                    if (logFailure)
+                    {
+                        AppLogger.LogToGui("Selected DualSense speaker endpoint was not found. Falling back to auto-detect.", true);
+                    }
                 }
             }
 
-            MMDevice autoEndpoint = enumerator
+            // A virtual DualSense has the same name and USB id as the real
+            // one, and Windows lists them in any order. Playing into it sent
+            // the audio back to where it came from.
+            List<MMDevice> controllerEndpoints = enumerator
                 .EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
-                .FirstOrDefault(device => !usedIds.Contains(device.ID) && IsDualSenseEndpoint(device));
+                .Where(IsDualSenseEndpoint).ToList();
+            List<ControllerEndpointCandidate> candidates = controllerEndpoints
+                .Select(endpoint => DescribeControllerEndpoint(endpoint)).ToList();
+            int picked = ControllerAudioEndpointSelector.PickPhysical(candidates,
+                usedIds, ControllerAudioEndpointSelector.AllowUnresolvedPhysical(
+                    request.Attempts, request.SourceUsbipPort >= 0 ||
+                        candidates.Any(candidate => candidate.Ancestry ==
+                            ControllerEndpointAncestry.Usbip)));
+            MMDevice autoEndpoint = picked >= 0 ? controllerEndpoints[picked] : null;
 
-            if (autoEndpoint == null)
+            if (autoEndpoint == null && logFailure)
             {
                 string endpointNames = string.Join(", ", enumerator
                     .EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
@@ -828,8 +1151,10 @@ namespace DS4Windows
         }
 
         private static MMDevice FindCaptureEndpoint(string endpointId, string speakerEndpointId,
-            ControllerAudioEndpointKind endpointKind)
+            ControllerAudioEndpointKind endpointKind, int usbipPort,
+            out bool isVirtualController)
         {
+            isVirtualController = false;
             bool useSystemDefault = string.Equals(endpointId,
                 DefaultSystemAudioEndpointId, StringComparison.Ordinal) ||
                 (string.IsNullOrEmpty(endpointId) &&
@@ -846,7 +1171,8 @@ namespace DS4Windows
                     string.Equals(endpointId, AutoDetectGameAudioEndpointId,
                         StringComparison.Ordinal);
                 MMDevice endpoint = autoDetect ?
-                    FindActiveGameAudioEndpoint(enumerator, null, endpointKind) :
+                    FindVirtualControllerEndpoint(enumerator, endpointKind,
+                        usbipPort, speakerEndpointId) :
                     enumerator.GetDevice(endpointId);
                 if (endpoint?.State != DeviceState.Active)
                 {
@@ -859,6 +1185,10 @@ namespace DS4Windows
                     return null;
                 }
 
+                isVirtualController = autoDetect ||
+                    (IsDualSenseEndpoint(endpoint) &&
+                        DescribeControllerEndpoint(endpoint).Ancestry ==
+                            ControllerEndpointAncestry.Usbip);
                 return endpoint;
             }
             catch
@@ -1464,6 +1794,38 @@ namespace DS4Windows
             }
         }
 
+        private sealed class WiredStartRequest
+        {
+            public WiredStartRequest(int slot, DualSenseDevice device,
+                byte speakerVolume, string captureEndpointId,
+                string speakerEndpointId, ControllerAudioEndpointKind endpointKind,
+                ViiperOutDevice captureSource, bool relayGameHaptics)
+            {
+                Slot = slot;
+                Device = device;
+                SpeakerVolume = speakerVolume;
+                CaptureEndpointId = captureEndpointId;
+                SpeakerEndpointId = speakerEndpointId;
+                EndpointKind = endpointKind;
+                CaptureSource = captureSource;
+                RelayGameHaptics = relayGameHaptics;
+            }
+
+            public int Slot { get; }
+            public DualSenseDevice Device { get; }
+            public byte SpeakerVolume { get; }
+            public string CaptureEndpointId { get; }
+            public string SpeakerEndpointId { get; }
+            public ControllerAudioEndpointKind EndpointKind { get; }
+            public ViiperOutDevice CaptureSource { get; }
+            public int SourceUsbipPort =>
+                CaptureSource?.DirectSpeakerUsbipPort ?? -1;
+            public bool RelayGameHaptics { get; }
+            public long WaitingSince { get; set; } = -1;
+            public long NextAttempt { get; set; }
+            public int Attempts { get; set; }
+        }
+
         private sealed class SlotPlayback : IDisposable
         {
             private readonly WasapiOut output;
@@ -1476,12 +1838,16 @@ namespace DS4Windows
             // keeps the extensible one (and its channel mask).
             private readonly WaveFormat sampleFormat;
             private readonly byte[] outputBuffer;
+            private readonly HapticsOwnershipHold hapticsHold;
 
             public string EndpointId { get; }
             public byte SpeakerVolume { get; set; }
+            public bool RelayGameHaptics { get; private set; }
+            public ViiperOutDevice CaptureSource { get; private set; }
+            public int OutputChannels => outputFormat.Channels;
 
             public SlotPlayback(string endpointId, WasapiOut output, BufferedWaveProvider provider,
-                WaveFormat outputFormat, byte speakerVolume)
+                WaveFormat outputFormat, byte speakerVolume, DualSenseDevice device)
             {
                 EndpointId = endpointId;
                 this.output = output;
@@ -1490,111 +1856,36 @@ namespace DS4Windows
                 sampleFormat = outputFormat.AsStandardWaveFormat();
                 SpeakerVolume = speakerVolume;
                 outputBuffer = new byte[4096 * outputFormat.BlockAlign];
+                hapticsHold = new HapticsOwnershipHold(() =>
+                    device?.ConnectionType == ConnectionType.USB
+                        ? device.AcquireUsbAudioHapticsOutputOwnership()
+                        : null);
             }
 
-            public void WriteFromCapture(byte[] captureBuffer, int frames, WaveFormat captureFormat)
+            public void SetHapticsSource(bool relayGameHaptics,
+                ViiperOutDevice captureSource)
+            {
+                RelayGameHaptics = relayGameHaptics;
+                CaptureSource = captureSource;
+            }
+
+            public void WriteFromCapture(byte[] captureBuffer, int frames,
+                WaveFormat captureFormat, bool relayHaptics)
             {
                 int framesToWrite = Math.Min(frames, outputBuffer.Length / outputFormat.BlockAlign);
-                float volume = SpeakerVolume / 255.0f;
-                Array.Clear(outputBuffer, 0, framesToWrite * outputFormat.BlockAlign);
+                float peak = WiredControllerFrameMapper.Write(captureBuffer,
+                    captureFormat, framesToWrite, outputBuffer, sampleFormat,
+                    SpeakerVolume / 255.0f, relayHaptics);
 
-                for (int frame = 0; frame < framesToWrite; frame++)
-                {
-                    int captureOffset = frame * captureFormat.BlockAlign;
-                    float left = ReadSample(captureBuffer, captureOffset, captureFormat);
-                    float right = captureFormat.Channels > 1 ?
-                        ReadSample(captureBuffer, captureOffset + BytesPerSample(captureFormat), captureFormat) : left;
-                    float mono = Math.Clamp((left + right) * 0.5f * volume, -1.0f, 1.0f);
-
-                    int outputOffset = frame * outputFormat.BlockAlign;
-                    int speakerChannel = outputFormat.Channels >= 4 ? 1 : 0;
-                    WriteSample(outputBuffer, outputOffset + speakerChannel * BytesPerSample(outputFormat),
-                        sampleFormat, mono);
-                }
-
+                // Before the samples are queued: the endpoint plays them at
+                // least 40 ms later, so the controller has left rumble mode
+                // by then.
+                hapticsHold.Update(peak, Environment.TickCount64);
                 provider.AddSamples(outputBuffer, 0, framesToWrite * outputFormat.BlockAlign);
             }
 
-            private static int BytesPerSample(WaveFormat format)
-            {
-                return Math.Max(1, format.BitsPerSample / 8);
-            }
-
-            private static float ReadSample(byte[] buffer, int offset, WaveFormat format)
-            {
-                if (offset < 0 || offset + BytesPerSample(format) > buffer.Length)
-                {
-                    return 0.0f;
-                }
-
-                if (format.Encoding == WaveFormatEncoding.IeeeFloat)
-                {
-                    if (format.BitsPerSample == 32)
-                    {
-                        return Math.Clamp(BitConverter.ToSingle(buffer, offset), -1.0f, 1.0f);
-                    }
-
-                    if (format.BitsPerSample == 64)
-                    {
-                        return Math.Clamp((float)BitConverter.ToDouble(buffer, offset), -1.0f, 1.0f);
-                    }
-                }
-
-                if (format.Encoding != WaveFormatEncoding.Pcm)
-                {
-                    return 0.0f;
-                }
-
-                return format.BitsPerSample switch
-                {
-                    16 => BitConverter.ToInt16(buffer, offset) / 32768.0f,
-                    24 => ReadInt24(buffer, offset) / 8388608.0f,
-                    32 => BitConverter.ToInt32(buffer, offset) / 2147483648.0f,
-                    _ => 0.0f,
-                };
-            }
-
-            private static int ReadInt24(byte[] buffer, int offset)
-            {
-                int sample = buffer[offset] | (buffer[offset + 1] << 8) | (buffer[offset + 2] << 16);
-                if ((sample & 0x800000) != 0)
-                {
-                    sample |= unchecked((int)0xFF000000);
-                }
-
-                return sample;
-            }
-
-            private static void WriteSample(byte[] buffer, int offset, WaveFormat format, float value)
-            {
-                if (offset < 0 || offset + BytesPerSample(format) > buffer.Length)
-                {
-                    return;
-                }
-
-                value = Math.Clamp(value, -1.0f, 1.0f);
-                if (format.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32)
-                {
-                    BitConverter.TryWriteBytes(buffer.AsSpan(offset, sizeof(float)), value);
-                }
-                else if (format.Encoding == WaveFormatEncoding.Pcm && format.BitsPerSample == 16)
-                {
-                    short sample = (short)Math.Clamp(value * short.MaxValue, (float)short.MinValue, short.MaxValue);
-                    BitConverter.TryWriteBytes(buffer.AsSpan(offset, sizeof(short)), sample);
-                }
-                else if (format.Encoding == WaveFormatEncoding.Pcm && format.BitsPerSample == 24)
-                {
-                    int sample = (int)Math.Clamp(value * 8388607.0f, -8388608.0f, 8388607.0f);
-                    buffer[offset] = (byte)(sample & 0xFF);
-                    buffer[offset + 1] = (byte)((sample >> 8) & 0xFF);
-                    buffer[offset + 2] = (byte)((sample >> 16) & 0xFF);
-                }
-                else if (format.Encoding == WaveFormatEncoding.Pcm && format.BitsPerSample == 32)
-                {
-                    int sample = (int)Math.Clamp(value * int.MaxValue, (float)int.MinValue, int.MaxValue);
-                    BitConverter.TryWriteBytes(buffer.AsSpan(offset, sizeof(int)), sample);
-                }
-            }
+            public void ReleaseIdleHaptics(long nowMilliseconds) =>
+                hapticsHold.ReleaseIfIdle(nowMilliseconds);
 
             public void Dispose()
             {
@@ -1605,6 +1896,7 @@ namespace DS4Windows
                 catch { }
 
                 output.Dispose();
+                hapticsHold.Release();
             }
         }
     }

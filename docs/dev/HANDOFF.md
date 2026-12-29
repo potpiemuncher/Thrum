@@ -1,5 +1,13 @@
 # Handoff — state of Thrum as of 2026-08-11
 
+> **Newer than the text below (2026-12-28).** 0.9.0-beta.3 is released
+> (`ab439f4`). The fixes from its review are on the branch `fix/beta3-review`,
+> not in a release: 1,558 tests pass, 0 warnings, not yet tried on a controller.
+> Start with the top of [`RELEASE-READINESS.md`](../../RELEASE-READINESS.md)
+> (what to check, what needs the owner) and
+> [`CHANGES-REVIEW.md`](../../CHANGES-REVIEW.md#beta-3-review-2026-12-28) (what
+> changed). The virtual-controller connect time waits for a VIIPER fork release.
+
 Written for whoever picks this project up next. It says what is true now, what
 is *not* true despite appearing so, and which mistakes this project has already
 made so they are not made twice.
@@ -144,7 +152,7 @@ installer path was re-run on the new pins (see `PLAN-PROGRESS.md`, 2026-09-19).
 **What it did not unblock is upstream VIIPER**, which as of 2026-09-19 still
 refuses to start on anything but 0.9.7.7 and still sends the 0.9.7.7 attach
 layout. Thrum therefore pins its own fork build of VIIPER v0.1.2
-(`potpiemuncher/VIIPER`, tag `thrum-v0.1.2-usbip0980.1`); the why, the digests
+(`potpiemuncher/VIIPER`, tag `thrum-v0.1.2-usbip0980.3`); the why, the digests
 and the consequences are in `docs/viiper-backend-upgrade-path.md`. **Watch
 upstream VIIPER for a 0.9.8.0-capable release** — that is the event that lets
 the pin go back to an upstream asset and retires the fork. Also watch for a

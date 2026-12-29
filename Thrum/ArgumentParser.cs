@@ -30,6 +30,7 @@ namespace DS4WinWPF
         private bool viiperDriverDiagnostic;
         private bool viiperInstallerPolicy;
         private string[] viiperInstallerPolicyArgs = Array.Empty<string>();
+        private bool viiperBackendUpdate;
         private bool reenableDevice;
         private string deviceInstanceId;
         private bool runtask;
@@ -53,6 +54,7 @@ namespace DS4WinWPF
         /// table.
         /// </summary>
         public string[] ViiperInstallerPolicyArgs { get => viiperInstallerPolicyArgs; }
+        public bool ViiperBackendUpdate { get => viiperBackendUpdate; }
         public bool ReenableDevice { get => reenableDevice; }
         public bool Runtask { get => runtask; }
         public bool Command { get => command; }
@@ -94,6 +96,13 @@ namespace DS4WinWPF
                         Array.Copy(args, i + 1, viiperInstallerPolicyArgs, 0,
                             viiperInstallerPolicyArgs.Length);
                         i = args.Length;
+                        break;
+
+                    // Run by the installer (installer/Thrum.iss) after it
+                    // replaced the program files. Exits without a window.
+                    case "viiperbackendupdate":
+                    case "-viiperbackendupdate":
+                        viiperBackendUpdate = true;
                         break;
 
                     case "re-enabledevice":

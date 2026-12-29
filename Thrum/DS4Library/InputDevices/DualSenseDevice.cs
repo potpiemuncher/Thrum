@@ -452,6 +452,18 @@ namespace DS4Windows.InputDevices
         private bool bluetoothCombinedSpeakerReportAvailable;
         private long latestBluetoothCombinedSpeakerReportTimestamp;
         private long latestBluetoothCombinedNativeStateTimestamp;
+        // Haptics Thrum makes from audio. All but the lane are guarded by
+        // bluetoothCombinedSpeakerReportLock.
+        private readonly BluetoothStandaloneHapticsLane standaloneHaptics =
+            new BluetoothStandaloneHapticsLane();
+        private readonly byte[] latestBluetoothProfileState =
+            new byte[BluetoothCombinedNativeStateLength];
+        private bool latestBluetoothProfileStateAvailable;
+        private readonly byte[] bluetoothCombinedStateScratch =
+            new byte[BluetoothCombinedNativeStateLength];
+        private bool bluetoothCombinedStateIsBaseline;
+        private long bluetoothCombinedStateVersion;
+        private bool standaloneHapticsOwnedLastReport;
         private long bluetoothCombinedHapticsGeneration;
         private long bluetoothCombinedSubmittedHapticsGeneration;
         private byte bluetoothCombinedSpeakerReportSequence;
@@ -731,6 +743,8 @@ namespace DS4Windows.InputDevices
                     Array.Copy(baseline, latestBluetoothCombinedSpeakerReport,
                         baseline.Length);
                     bluetoothCombinedSpeakerReportAvailable = true;
+                    bluetoothCombinedStateIsBaseline = true;
+                    bluetoothCombinedStateVersion++;
                     latestBluetoothCombinedSpeakerReportTimestamp = 0;
                     latestBluetoothCombinedNativeStateTimestamp = 0;
                     bluetoothCombinedHapticsGeneration = 0;
@@ -1443,7 +1457,8 @@ namespace DS4Windows.InputDevices
 
         private bool TryPublishCachedBluetoothCombinedState(
             bool includeNativeHaptics, string activeStatus,
-            string idleReportDescription, out bool deferredToSpeakerClock)
+            string idleReportDescription, out bool deferredToSpeakerClock,
+            bool stateOnly = false)
         {
             lock (bluetoothCombinedTransportWriteLock)
             {
@@ -1462,6 +1477,23 @@ namespace DS4Windows.InputDevices
                 }
 
                 deferredToSpeakerClock = false;
+                if (stateOnly && standaloneHaptics.IsSending(
+                        Environment.TickCount64))
+                {
+                    // A report of its own would push a silent or repeated
+                    // haptics block between two frames of the stream, felt as
+                    // a gap at every lightbar step. The next frame carries the
+                    // cached state. Until one has, the caller keeps its state
+                    // pending, so nothing is lost when the stream ends here.
+                    LastBluetoothHapticsWriteStatus =
+                        $"Merged {idleReportDescription} into the next Audio Haptics frame.";
+                    lock (bluetoothCombinedSpeakerReportLock)
+                    {
+                        return standaloneHaptics.HasCarried(
+                            bluetoothCombinedStateVersion);
+                    }
+                }
+
                 return TryWriteCachedBluetoothCombinedControlReport(
                     includeNativeHaptics, idleReportDescription);
             }
@@ -2882,9 +2914,15 @@ namespace DS4Windows.InputDevices
                 // The firmware treats rumble emulation and the 0x32 haptic audio
                 // stream as mutually exclusive modes: any report that asserts the
                 // motor flags or the improved-rumble bit knocks it back into
-                // rumble emulation and mutes the stream. While the haptics
-                // streamer is active, keep all rumble emulation out of 0x31.
-                bool hapticsStreamActive = hapticsStreamer?.Active ?? false;
+                // rumble emulation and mutes the stream. While Thrum sends
+                // haptics made from audio, keep all rumble emulation out of
+                // 0x31.
+                bool hapticsStreamActive = StandaloneHapticsOwnActuators();
+                if (hapticsStreamActive != standaloneHapticsOwnedLastReport)
+                {
+                    standaloneHapticsOwnedLastReport = hapticsStreamActive;
+                    outputDirty = true;
+                }
 
                 // 0x01 Set the main motors (also requires flag 0x02)
                 // 0x02 Set the main motors (also requires flag 0x01)
@@ -2901,7 +2939,9 @@ namespace DS4Windows.InputDevices
 
                 if (hapticsStreamActive)
                 {
-                    outputReport[2] = 0x0C; // trigger flags only; do not touch the main motors
+                    // Do not touch the main motors. Volumes and the
+                    // microphone stay as the profile has them.
+                    outputReport[2] &= 0xFC;
                 }
 
                 // 0x01 Toggling microphone LED, 0x02 Toggling Audio/Mic Mute
@@ -3110,12 +3150,16 @@ namespace DS4Windows.InputDevices
                 if (UsesCombinedBluetoothOutputTransport() &&
                     UpdateCachedBluetoothCombinedState(report, offset))
                 {
-                    TryPublishCachedBluetoothCombinedState(
+                    if (!TryPublishCachedBluetoothCombinedState(
                         includeNativeHaptics: true,
                         activeStatus:
                             "Merged game output state into the next speaker-clocked combined Bluetooth report.",
                         idleReportDescription: "native controller state",
-                        out _);
+                        out _, stateOnly: true) &&
+                        standaloneHaptics.IsSending(Environment.TickCount64))
+                    {
+                        outputDirty = true;
+                    }
 
                     return;
                 }
@@ -3191,8 +3235,13 @@ namespace DS4Windows.InputDevices
 
             if (!HasBluetoothHapticsStreamerSpeakerFrame(report))
             {
-                return WriteBluetoothCombinedHapticsAudioOutputReport(report,
-                    0, report.Length);
+                // Only the vibration. The rest of the streamer's report is a
+                // fixed template: taking it as controller state replaced the
+                // profile's lightbar, player LEDs, triggers and microphone
+                // settings for as long as the stream ran.
+                return PublishBluetoothHapticsSamples(report,
+                    BluetoothCombinedHapticsDataOffset,
+                    BluetoothCombinedHapticsDataLength, standalone: true);
             }
 
             if (Volatile.Read(ref bluetoothOutputTransportStopping) != 0 ||
@@ -3383,7 +3432,60 @@ namespace DS4Windows.InputDevices
         /// the physical HID handle and avoids competing report streams.
         /// </summary>
         public bool WriteBluetoothHapticsSamples(byte[] samples, int offset,
-            int length, bool waitForWrite = false)
+            int length, bool waitForWrite = false) =>
+            PublishBluetoothHapticsSamples(samples, offset, length,
+                standalone: false);
+
+        /// <summary>
+        /// The same for haptics Thrum made from audio. No game sends controller
+        /// state with these, so Thrum keeps the controller in haptics mode.
+        /// </summary>
+        internal bool WriteStandaloneBluetoothHapticsSamples(byte[] samples,
+            int offset, int length) =>
+            PublishBluetoothHapticsSamples(samples, offset, length,
+                standalone: true);
+
+        /// <summary>Gives the actuators back to rumble at once.</summary>
+        internal void EndStandaloneBluetoothHaptics() =>
+            standaloneHaptics.Release();
+
+        private bool StandaloneHapticsOwnActuators() =>
+            (hapticsStreamer?.Active ?? false) ||
+            standaloneHaptics.OwnsActuators(Environment.TickCount64);
+
+        // Caller holds bluetoothCombinedSpeakerReportLock.
+        private void StoreBluetoothCombinedStateLocked(byte[] source,
+            int offset)
+        {
+            byte[] state = bluetoothCombinedStateScratch;
+            Array.Copy(source, offset, state, 0, state.Length);
+            if (StandaloneHapticsOwnActuators())
+            {
+                BluetoothStandaloneHapticsState.Apply(state,
+                    DefaultBluetoothCombinedState);
+            }
+
+            Span<byte> cached = latestBluetoothCombinedSpeakerReport.AsSpan(
+                BluetoothCombinedStateOffset, state.Length);
+            if (!cached.SequenceEqual(state))
+            {
+                state.CopyTo(cached);
+                bluetoothCombinedStateVersion++;
+            }
+        }
+
+        private void RememberBluetoothProfileState(byte[] report)
+        {
+            lock (bluetoothCombinedSpeakerReportLock)
+            {
+                Array.Copy(report, 2, latestBluetoothProfileState, 0,
+                    latestBluetoothProfileState.Length);
+                latestBluetoothProfileStateAvailable = true;
+            }
+        }
+
+        private bool PublishBluetoothHapticsSamples(byte[] samples, int offset,
+            int length, bool standalone)
         {
             if (samples == null || offset < 0 ||
                 length != BluetoothCombinedHapticsDataLength ||
@@ -3400,8 +3502,32 @@ namespace DS4Windows.InputDevices
             }
 
             long hapticsGeneration;
+            long stateVersion;
             lock (bluetoothCombinedSpeakerReportLock)
             {
+                if (standalone)
+                {
+                    if (samples.AsSpan(offset, length).IndexOfAnyExcept(
+                            samples[offset]) >= 0)
+                    {
+                        standaloneHaptics.SignalAt(Environment.TickCount64);
+                    }
+
+                    // Until something writes it, the cache holds a template
+                    // with a lightbar colour of its own.
+                    bool useProfile = bluetoothCombinedStateIsBaseline &&
+                        latestBluetoothProfileStateAvailable;
+                    StoreBluetoothCombinedStateLocked(useProfile ?
+                        latestBluetoothProfileState :
+                        latestBluetoothCombinedSpeakerReport,
+                        useProfile ? 0 : BluetoothCombinedStateOffset);
+                    if (useProfile)
+                    {
+                        bluetoothCombinedStateIsBaseline = false;
+                    }
+                }
+
+                stateVersion = bluetoothCombinedStateVersion;
                 latestBluetoothCombinedSpeakerReport[BluetoothCombinedHapticsOffset] =
                     0x92;
                 latestBluetoothCombinedSpeakerReport[
@@ -3426,6 +3552,12 @@ namespace DS4Windows.InputDevices
             if (written && !deferredToSpeakerClock)
             {
                 MarkBluetoothCombinedHapticsSubmitted(hapticsGeneration);
+            }
+
+            if (written && standalone)
+            {
+                standaloneHaptics.FrameSent(Environment.TickCount64,
+                    stateVersion);
             }
 
             return written;
@@ -3550,6 +3682,8 @@ namespace DS4Windows.InputDevices
                     BluetoothCombinedHapticsDataOffset,
                     BluetoothCombinedHapticsDataLength);
                 bluetoothCombinedSpeakerReportAvailable = true;
+                bluetoothCombinedStateIsBaseline = false;
+                bluetoothCombinedStateVersion++;
                 long now = Stopwatch.GetTimestamp();
                 latestBluetoothCombinedSpeakerReportTimestamp = now;
                 latestBluetoothCombinedNativeStateTimestamp = now;
@@ -3610,8 +3744,8 @@ namespace DS4Windows.InputDevices
                     return false;
                 }
 
-                Array.Copy(report, offset + 1, latestBluetoothCombinedSpeakerReport,
-                    BluetoothCombinedStateOffset, BluetoothCombinedNativeStateLength);
+                StoreBluetoothCombinedStateLocked(report, offset + 1);
+                bluetoothCombinedStateIsBaseline = false;
                 latestBluetoothCombinedNativeStateTimestamp =
                     Stopwatch.GetTimestamp();
                 return true;
@@ -3623,6 +3757,11 @@ namespace DS4Windows.InputDevices
             if (outputDirty)
             {
                 bool published = true;
+                if (conType == ConnectionType.BT)
+                {
+                    RememberBluetoothProfileState(outputReport);
+                }
+
                 // Once audio or native haptics activates report 0x36, keep all
                 // Bluetooth output state on that one transport. A competing
                 // 0x31 write can interrupt both audio lanes.
@@ -3636,7 +3775,7 @@ namespace DS4Windows.InputDevices
                             activeStatus:
                                 "Merged controller state into the next speaker-clocked combined Bluetooth report.",
                             idleReportDescription: "controller state",
-                            out _);
+                            out _, stateOnly: true);
                 }
                 else
                 {
@@ -3717,9 +3856,8 @@ namespace DS4Windows.InputDevices
                     return true;
                 }
 
-                Array.Copy(report, 2, latestBluetoothCombinedSpeakerReport,
-                    BluetoothCombinedStateOffset,
-                    BluetoothCombinedNativeStateLength);
+                StoreBluetoothCombinedStateLocked(report, 2);
+                bluetoothCombinedStateIsBaseline = false;
                 return true;
             }
         }

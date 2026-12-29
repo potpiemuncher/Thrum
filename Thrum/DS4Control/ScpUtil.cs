@@ -182,7 +182,16 @@ namespace DS4Windows
             set
             {
                 _lightbarMacroString = value;
-                if (string.IsNullOrEmpty(value)) return;
+                if (string.IsNullOrEmpty(value))
+                {
+                    // Reset() and a cleared macro land here. The parsed macro
+                    // used to stay, so it kept running in the next profile. An
+                    // empty macro rather than null: the input thread may be
+                    // reading this one.
+                    if (LightbarMacro is not null) LightbarMacro = new LightbarMacro();
+                    return;
+                }
+
                 try
                 {
                     LightbarMacro = new LightbarMacro(value);
@@ -656,9 +665,6 @@ namespace DS4Windows
             DS4Windows.OutContType.None};
 
         public static bool hidHideInstalled = IsHidHideInstalled();
-
-        public static bool openRGBSyncEnabled = false;
-        public static int openRGBServerPort   = 6743;
 
         public static bool fakerInputInstalled = IsFakerInputInstalled();
         public const string BLANK_FAKERINPUT_VERSION = "0.0.0.0";
@@ -1480,44 +1486,6 @@ namespace DS4Windows
             catch { /* Skip setting culture that we cannot set */ }
         }
 
-        public static void CreateStdActions()
-        {
-            XmlDocument xDoc = new XmlDocument();
-            try
-            {
-                string[] profiles = Directory.GetFiles(appdatapath + @"\Profiles\");
-                string s = string.Empty;
-                //foreach (string s in profiles)
-                for (int i = 0, proflen = profiles.Length; i < proflen; i++)
-                {
-                    s = profiles[i];
-                    if (Path.GetExtension(s) == ".xml")
-                    {
-                        xDoc.Load(s);
-                        XmlNode el = xDoc.SelectSingleNode("DS4Windows/ProfileActions");
-                        if (el != null)
-                        {
-                            if (string.IsNullOrEmpty(el.InnerText))
-                                el.InnerText = "Disconnect Controller";
-                            else
-                                el.InnerText += "/Disconnect Controller";
-                        }
-                        else
-                        {
-                            XmlNode Node = xDoc.SelectSingleNode("DS4Windows");
-                            el = xDoc.CreateElement("ProfileActions");
-                            el.InnerText = "Disconnect Controller";
-                            Node.AppendChild(el);
-                        }
-
-                        xDoc.Save(s);
-                        LoadActions();
-                    }
-                }
-            }
-            catch { }
-        }
-
         public static bool CreateAutoProfiles(string m_Profile)
         {
             bool Saved = true;
@@ -1858,6 +1826,30 @@ namespace DS4Windows
             m_Config.oscServPort = value;
         }
 
+        public static bool isOSCServerOpenToNetwork()
+        {
+            return m_Config.oscServOpenToNetwork == true;
+        }
+        public static void setOSCServerOpenToNetwork(bool state)
+        {
+            m_Config.oscServOpenToNetwork = state;
+        }
+
+        /// <summary>
+        /// True once, for settings from a version whose OSC server was always
+        /// open to the network.
+        /// </summary>
+        public static bool TakeOSCServerNetworkNotice()
+        {
+            if (m_Config.oscServOpenToNetwork.HasValue)
+            {
+                return false;
+            }
+
+            m_Config.oscServOpenToNetwork = false;
+            return true;
+        }
+
         public static bool isInterpretingOscMonitoring()
         {
             return m_Config.interpretingOscMonitoring;
@@ -2045,11 +2037,7 @@ namespace DS4Windows
 
         public static event EventHandler DebouncingMsChanged;
 
-        public static bool UseDs3PitchRollSim
-        {
-            get => m_Config.useDs3PitchRollSim;
-            set => m_Config.useDs3PitchRollSim = value;
-        }
+        public static bool[] UseDs3PitchRollSim => m_Config.useDs3PitchRollSim;
 
         // controller/profile specfic values
         public static ButtonMouseInfo[] ButtonMouseInfos => m_Config.buttonMouseInfos;
@@ -2915,28 +2903,34 @@ namespace DS4Windows
             return m_Config.containsCustomExtras[deviceNum];
         }
 
-        public static void SaveAction(string name, string controls, int mode,
+        /// <returns>False when the list could not be written.</returns>
+        public static bool SaveAction(string name, string controls, int mode,
             string details, bool edit, double delayTime = 0.0, string extras = "")
         {
-            m_Config.SaveActionNew(name, controls, mode, details, edit, delayTime, extras);
+            bool saved = m_Config.SaveActionNew(name, controls, mode, details, edit, delayTime, extras);
             //m_Config.SaveAction(name, controls, mode, details, edit, extras);
             //m_Config.SaveActions();
             Mapping.actionDone.Clear();
             Mapping.actionDone.Add(new Mapping.ActionState());
+            return saved;
         }
 
-        public static void SaveActions()
+        /// <returns>False when the list could not be written.</returns>
+        public static bool SaveActions()
         {
-            m_Config.SaveActions();
+            bool saved = m_Config.SaveActions();
             Mapping.actionDone.Clear();
             Mapping.actionDone.Add(new Mapping.ActionState());
+            return saved;
         }
 
-        public static void RemoveAction(string name)
+        /// <returns>False when the list could not be written.</returns>
+        public static bool RemoveAction(string name)
         {
-            m_Config.RemoveAction(name);
+            bool saved = m_Config.RemoveAction(name);
             Mapping.actionDone.Clear();
             Mapping.actionDone.Add(new Mapping.ActionState());
+            return saved;
         }
 
         public static bool LoadActions() => m_Config.LoadActions();
@@ -3098,6 +3092,23 @@ namespace DS4Windows
         {
             bool result = m_Config.LoadProfileNew(device, launchprogram, control, "", xinputChange, postLoad);
             //bool result = m_Config.LoadProfile(device, launchprogram, control, "", xinputChange, postLoad);
+            if (!result && m_Config.unreadProfile[device] != null)
+            {
+                // The profile could not be read and the slot still runs the one
+                // it had, so an active temporary profile stays active. Otherwise
+                // go back to the name of the profile that really runs, because
+                // edits are saved under it. A controller that is only connecting
+                // (no postLoad) runs nothing yet and keeps its assignment.
+                string running = m_Config.loadedProfile[device];
+                if (postLoad && device < MAX_DS4_CONTROLLER_COUNT &&
+                    !useTempProfile[device] && ProfileFileExists(running))
+                {
+                    ProfilePath[device] = running;
+                }
+
+                return false;
+            }
+
             tempprofilename[device] = string.Empty;
             useTempProfile[device] = false;
             tempprofileDistance[device] = false;
@@ -3260,9 +3271,10 @@ namespace DS4Windows
             return m_Config.Save();
         }
 
-        public static void SaveProfile(int device, string proName)
+        /// <returns>False when the file could not be written.</returns>
+        public static bool SaveProfile(int device, string proName)
         {
-            m_Config.SaveProfileNew(device, proName);
+            return m_Config.SaveProfileNew(device, proName);
             //m_Config.SaveProfile(device, proName);
         }
 
@@ -3836,6 +3848,11 @@ namespace DS4Windows
         public string[] profilePath = new string[Global.TEST_PROFILE_ITEM_COUNT] { string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty };
         public string[] olderProfilePath = new string[Global.TEST_PROFILE_ITEM_COUNT] { string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty };
         public Dictionary<string, string> linkedProfiles = new Dictionary<string, string>();
+        // The profile whose settings a slot really holds, and a profile that was
+        // asked for but could not be read. ResetProfile clears both.
+        internal string[] loadedProfile = new string[Global.TEST_PROFILE_ITEM_COUNT];
+        internal string[] unreadProfile = new string[Global.TEST_PROFILE_ITEM_COUNT];
+        private long unreadReportedAt;
         // Cache properties instead of performing a string comparison every frame
         public bool[] distanceProfiles = new bool[Global.TEST_PROFILE_ITEM_COUNT] { false, false, false, false, false, false, false, false, false };
         public Byte[] rumble = new Byte[Global.TEST_PROFILE_ITEM_COUNT]
@@ -4279,6 +4296,9 @@ namespace DS4Windows
         public const int DEFAULT_OSC_SERV_PORT = 9000;
         public int oscServPort = DEFAULT_OSC_SERV_PORT;
 
+        // Null when the settings file does not say, see TakeOSCServerNetworkNotice
+        public bool? oscServOpenToNetwork = false;
+
         public bool interpretingOscMonitoring = false;
 
         public bool useOSCSend = false;
@@ -4332,7 +4352,9 @@ namespace DS4Windows
             false, false, false, false, false, false, false, false, false
         };
 
-        public bool useDs3PitchRollSim = false;
+        // Saved in each profile, so each slot has its own. As one shared value,
+        // loading any profile switched it for every controller.
+        public bool[] useDs3PitchRollSim = new bool[Global.TEST_PROFILE_ITEM_COUNT];
 
         public ControlServiceDeviceOptions deviceOptions =
             new ControlServiceDeviceOptions();
@@ -4797,13 +4819,18 @@ namespace DS4Windows
         public bool SaveProfileNew(int device, string proName)
         {
             bool saved = true;
-            if (proName.EndsWith(Global.XML_EXTENSION))
-            {
-                proName = proName.Remove(proName.LastIndexOf(Global.XML_EXTENSION));
-            }
-
+            // proName is always a name, never a file name. Dropping an ".xml" at
+            // its end made a new profile called "foo.xml" overwrite "foo".
             string path = Path.Combine(Global.appdatapath, "Profiles",
                 $"{proName}{Global.XML_EXTENSION}");
+            if (WasRejected(device, path) && loadedProfile[device] != proName)
+            {
+                // This slot never got the profile's settings. Saving would
+                // replace them with whatever the slot holds.
+                AppLogger.LogToGui($"The profile \"{proName}\" was not saved. Its file could not be read before, so saving would replace it with other settings. Open the profile again first.", true);
+                return false;
+            }
+
             string testStr = string.Empty;
             XmlSerializer serializer = ProfileDTO.SharedSerializer;
             using (Utf8StringWriter strWriter = new Utf8StringWriter())
@@ -4845,6 +4872,11 @@ namespace DS4Windows
             {
                 AppLogger.LogToGui("Unauthorized Access - Save failed to path: " + path, false);
                 saved = false;
+            }
+
+            if (saved && proName == profilePath[device])
+            {
+                loadedProfile[device] = proName;
             }
 
             return saved;
@@ -5704,74 +5736,78 @@ namespace DS4Windows
             string profilepath = propath == "" ?
                 Path.Combine(Global.appdatapath, "Profiles", $"{profilePath[device]}.xml") :
                 propath;
-            bool loaded = LoadProfileFile(device, launchprogram, control, profilepath,
-                xinputChange, postLoad);
-            if (!loaded && File.Exists(profilepath))
+
+            // The whole file is read and checked before the slot is reset, so a
+            // profile that cannot be read leaves a working controller as it is.
+            ProfileFile file = ProfileFile.Read(profilepath, device,
+                retry: !WasRejected(device, profilepath));
+            if (file.Status == SettingsFileStatus.Unavailable ||
+                file.Status == SettingsFileStatus.Damaged)
             {
-                loaded = SettingsFileRecovery.TryRestoreFromBackup(profilepath,
-                    $"The profile \"{Path.GetFileNameWithoutExtension(profilepath)}\"",
-                    backup => LoadProfileFile(device, launchprogram, control, backup,
-                        xinputChange, postLoad));
+                RejectProfile(device, profilepath, file, control);
+                return false;
             }
 
-            return loaded;
+            return LoadProfileFile(device, launchprogram, control, profilepath, file,
+                xinputChange, postLoad);
+        }
+
+        private bool WasRejected(int device, string path) =>
+            string.Equals(unreadProfile[device], Path.GetFileNameWithoutExtension(path),
+                StringComparison.OrdinalIgnoreCase);
+
+        private void RejectProfile(int device, string path, ProfileFile file,
+            ControlService control)
+        {
+            string name = Path.GetFileNameWithoutExtension(path);
+            // An auto profile rule asks again every second.
+            bool report = !WasRejected(device, path) ||
+                Environment.TickCount64 - unreadReportedAt > 30000;
+
+            if (device >= Global.MAX_DS4_CONTROLLER_COUNT)
+            {
+                // The editor's spare slot runs no controller. Without this it
+                // would show the previous profile's settings under this name.
+                ResetSlotToDefaults(device, control);
+            }
+
+            unreadProfile[device] = name;
+            if (report)
+            {
+                unreadReportedAt = Environment.TickCount64;
+                string problem = file.Status == SettingsFileStatus.Damaged
+                    ? "is damaged and could not be loaded. Choose another profile."
+                    : "could not be opened. Another program may be using it. Choose it again in a moment, or reconnect the controller.";
+                AppLogger.LogToGui($"The profile \"{name}\" {problem} ({file.Error})", true);
+            }
+        }
+
+        private void ResetSlotToDefaults(int device, ControlService control)
+        {
+            ResetProfile(device);
+            ResetMouseProperties(device, control);
+
+            // Reset some Mapping properties
+            control?.PreLoadReset(device);
+
+            profileActions[device].Clear();
+            foreach (DS4ControlSettings dcs in ds4settings[device])
+                dcs.Reset();
+
+            containsCustomAction[device] = false;
+            containsCustomExtras[device] = false;
+            profileActionCount[device] = profileActions[device].Count;
+            profileActionDict[device].Clear();
+            profileActionIndexDict[device].Clear();
         }
 
         private bool LoadProfileFile(int device, bool launchprogram, ControlService control,
-            string propath, bool xinputChange, bool postLoad)
+            string profilepath, ProfileFile file, bool xinputChange, bool postLoad)
         {
             bool loaded = true;
 
-            bool migratePerformed = false;
-            string profilepath;
-            if (propath == "")
-                profilepath = Path.Combine(Global.appdatapath, "Profiles",
-                    $"{profilePath[device]}.xml");
-            else
-                profilepath = propath;
-
-            if (File.Exists(profilepath))
+            if (file.Status == SettingsFileStatus.Loaded)
             {
-                string profileXml = string.Empty;
-
-                // Run migrations. A malformed old-format profile threw out of
-                // here uncaught; callers holding the controller's input paused
-                // (profile dropdown, auto profiles) then froze it and the app
-                // closed. Fail the load before anything has been reset.
-                try
-                {
-                    XmlDocument migrationDoc = new XmlDocument();
-
-                    using FileStream fileStream = new FileStream(profilepath, FileMode.Open, FileAccess.Read);
-                    ProfileMigration tmpMigration = new ProfileMigration(fileStream);
-                    if (tmpMigration.RequiresMigration())
-                    {
-                        tmpMigration.Migrate();
-                        //migrationDoc.Load(tmpMigration.ProfileReader);
-                        profileXml = tmpMigration.CurrentMigrationText;
-                        migratePerformed = true;
-                    }
-                    else if (tmpMigration.ProfileReader != null)
-                    {
-                        profileXml = tmpMigration.CurrentMigrationText;
-                        //migrationDoc.Load(tmpMigration.ProfileReader);
-                        //migrationDoc.Load(profilepath);
-                    }
-                    else
-                    {
-                        loaded = false;
-                    }
-
-                    tmpMigration.Close();
-                }
-                catch (Exception e) when (e is XmlException || e is IOException ||
-                    e is UnauthorizedAccessException || e is FormatException ||
-                    e is ArgumentException || e is InvalidOperationException)
-                {
-                    AppLogger.LogToGui($"Failed to load {profilepath}. {e.Message}", false);
-                    return false;
-                }
-
                 if (device < Global.MAX_DS4_CONTROLLER_COUNT)
                 {
                     DS4LightBar.forcelight[device] = false;
@@ -5796,39 +5832,8 @@ namespace DS4Windows
                 foreach (DS4ControlSettings dcs in ds4settings[device])
                     dcs.Reset();
 
-                //XmlReader xmlReader = XmlReader.Create()
-                XmlSerializer serializer = ProfileDTO.SharedSerializer;
-                using StringReader sr = new StringReader(profileXml);
-                try
-                {
-                    ProfileDTO dto = serializer.Deserialize(sr) as ProfileDTO;
-                    dto.DeviceIndex = device;
-                    dto.MapTo(this);
-                }
-                catch (InvalidOperationException e)
-                {
-                    AppLogger.LogToGui($"Failed to load {profilepath}. {e.InnerException?.Message ?? e.Message}", false);
-                    loaded = false;
-                }
-                catch (XmlException e)
-                {
-                    AppLogger.LogToGui($"Failed to load {profilepath}. Invalid XML. {e.InnerException?.Message ?? e.Message}", false);
-                    loaded = false;
-                }
-                catch (Exception e) when (e is FormatException ||
-                    e is OverflowException || e is ArgumentException ||
-                    e is IndexOutOfRangeException)
-                {
-                    // A bad value (a colour of "256,0,0", a macro step that is not
-                    // a number) in a hand-edited or shared profile.
-                    AppLogger.LogToGui($"Failed to load {profilepath}. Invalid value: {e.Message}", false);
-                    loaded = false;
-                }
-
-                if (!loaded)
-                {
-                    return loaded;
-                }
+                file.Profile.MapTo(this);
+                loadedProfile[device] = Path.GetFileNameWithoutExtension(profilepath);
 
                 containsCustomAction[device] = false;
                 containsCustomExtras[device] = false;
@@ -5922,30 +5927,15 @@ namespace DS4Windows
                 }
 
                 // Migration was performed. Save new XML schema in file
-                if (migratePerformed)
+                if (file.Migrated)
                 {
-                    string proName = Path.GetFileName(profilepath);
-                    SaveProfileNew(device, proName);
+                    SaveProfileNew(device, Path.GetFileNameWithoutExtension(profilepath));
                 }
             }
             else
             {
                 loaded = false;
-                ResetProfile(device);
-                ResetMouseProperties(device, control);
-
-                // Reset some Mapping properties
-                control.PreLoadReset(device);
-
-                profileActions[device].Clear();
-                foreach (DS4ControlSettings dcs in ds4settings[device])
-                    dcs.Reset();
-
-                containsCustomAction[device] = false;
-                containsCustomExtras[device] = false;
-                profileActionCount[device] = profileActions[device].Count;
-                profileActionDict[device].Clear();
-                profileActionIndexDict[device].Clear();
+                ResetSlotToDefaults(device, control);
 
                 // Unplug existing output device if requested profile does not exist
                 OutputDevice tempOutDev = device < ControlService.CURRENT_DS4_CONTROLLER_LIMIT ?
@@ -8588,18 +8578,9 @@ namespace DS4Windows
 
         public bool Load()
         {
-            bool loaded = true;
-            if (File.Exists(m_Profile))
-            {
-                loaded = TryLoadAppSettings(m_Profile) ||
-                    SettingsFileRecovery.Recover(m_Profile,
-                        ProductInfo.ProductName + "'s settings file (Profiles.xml)",
-                        TryLoadAppSettings);
-            }
-            else
-            {
-                loaded = false;
-            }
+            bool loaded = SettingsFileRecovery.Load(m_Profile,
+                ProductInfo.ProductName + "'s settings file (Profiles.xml)",
+                ParseAppSettings, setAsideDamaged: true, out _) == SettingsFileStatus.Loaded;
 
             if (loaded)
             {
@@ -8621,22 +8602,14 @@ namespace DS4Windows
             return loaded;
         }
 
-        private bool TryLoadAppSettings(string path)
+        private void ParseAppSettings(string text)
         {
             XmlSerializer serializer = new XmlSerializer(typeof(AppSettingsDTO));
-            try
-            {
-                using StreamReader sr = new StreamReader(path);
-                AppSettingsDTO dto = serializer.Deserialize(sr) as AppSettingsDTO;
-                dto.MapTo(this);
+            using StringReader sr = new StringReader(text);
+            AppSettingsDTO dto = serializer.Deserialize(sr) as AppSettingsDTO;
+            dto.MapTo(this);
 
-                PostProcessLoad();
-                return true;
-            }
-            catch (InvalidOperationException)
-            {
-                return false;
-            }
+            PostProcessLoad();
         }
 
         public bool LoadOld()
@@ -8948,6 +8921,10 @@ namespace DS4Windows
         public bool Save()
         {
             bool saved = true;
+            if (!SettingsFileRecovery.MaySave(m_Profile))
+            {
+                return false;
+            }
 
             string testStr = string.Empty;
             XmlSerializer serializer = new XmlSerializer(typeof(AppSettingsDTO));
@@ -9310,22 +9287,12 @@ namespace DS4Windows
                 //Trace.WriteLine(testStr);
             }
 
-            try
-            {
-                using (StreamWriter sw = new StreamWriter(output_path, false))
-                {
-                    sw.Write(testStr);
-                }
-            }
-            catch (UnauthorizedAccessException)
-            {
-                saved = false;
-            }
+            saved = SafeFileWriter.TryWriteAllText(output_path, testStr);
 
             return saved;
         }
 
-        public void SaveActionNew(string name, string controls, int mode, string details, bool edit, double delayTime = 0.0, string extras = "")
+        public bool SaveActionNew(string name, string controls, int mode, string details, bool edit, double delayTime = 0.0, string extras = "")
         {
             SpecialAction tempAction = null;
 
@@ -9380,7 +9347,7 @@ namespace DS4Windows
                 actions.Add(tempAction);
             }
 
-            SaveActions();
+            return SaveActions();
         }
 
         public bool SaveAction(string name, string controls, int mode, string details, bool edit, string extras = "")
@@ -9472,7 +9439,7 @@ namespace DS4Windows
             return saved;
         }
 
-        public void RemoveAction(string name)
+        public bool RemoveAction(string name)
         {
             int tempIndex = actions.FindIndex(item => item.name == name);
             if (tempIndex != -1)
@@ -9480,7 +9447,7 @@ namespace DS4Windows
                 actions.RemoveAt(tempIndex);
             }
 
-            SaveActions();
+            return SaveActions();
 
             //m_Xdoc.Load(m_Actions);
             //XmlNode Node = m_Xdoc.SelectSingleNode("Actions");
@@ -9495,38 +9462,27 @@ namespace DS4Windows
 
         public bool LoadActions()
         {
-            bool loaded = true;
-
-            actions.Clear();
             Mapping.actionDone.Clear();
 
-            //string configFile = Path.Combine(Global.appdatapath, "Actions.xml");
-            if (!File.Exists(m_Actions))
+            // A damaged file is set aside and a new one started. It used to stay
+            // where it was, so every launch failed on it again.
+            SettingsFileStatus status = SettingsFileRecovery.Load(m_Actions,
+                "The special actions list (Actions.xml)", text =>
+                {
+                    actions.Clear();
+                    XmlSerializer serializer = new XmlSerializer(typeof(ActionsDTO));
+                    using StringReader sr = new StringReader(text);
+                    ActionsDTO dto = serializer.Deserialize(sr) as ActionsDTO;
+                    dto.MapTo(this);
+                }, setAsideDamaged: true, out _);
+            if (status == SettingsFileStatus.Loaded)
             {
-                actions.Add(new SpecialAction("Disconnect Controller", "PS/Options", "DisconnectBT", "0"));
-                loaded = SaveActions();
-                return loaded;
+                return true;
             }
 
-            XmlSerializer serializer = new XmlSerializer(typeof(ActionsDTO));
-            using StreamReader sr = new StreamReader(m_Actions);
-            try
-            {
-                ActionsDTO dto = serializer.Deserialize(sr) as ActionsDTO;
-                dto.MapTo(this);
-            }
-            catch (InvalidOperationException e)
-            {
-                AppLogger.LogToGui($"Actions.xml contains invalid data. Could not be read. {e.InnerException.Message}", false);
-                loaded = false;
-            }
-            catch (XmlException e)
-            {
-                AppLogger.LogToGui($"Actions.xml could not be read. Invalid XML syntax. {e.InnerException.Message}", false);
-                loaded = false;
-            }
-
-            return loaded;
+            actions.Clear();
+            actions.Add(new SpecialAction("Disconnect Controller", "PS/Options", "DisconnectBT", "0"));
+            return status != SettingsFileStatus.Unavailable && SaveActions();
 
             //bool saved = true;
             //if (!File.Exists(Global.appdatapath + "\\Actions.xml"))
@@ -9666,18 +9622,7 @@ namespace DS4Windows
                 //Trace.WriteLine(testStr);
             }
 
-            try
-            {
-                using (StreamWriter sw = new StreamWriter(output_path, false))
-                {
-                    sw.Write(testStr);
-                }
-            }
-            catch (UnauthorizedAccessException)
-            {
-                AppLogger.LogToGui("Unauthorized Access - Save failed to path: " + m_linkedProfiles, false);
-                saved = false;
-            }
+            saved = SafeFileWriter.TryWriteAllText(output_path, testStr);
 
             return saved;
 
@@ -9705,34 +9650,23 @@ namespace DS4Windows
 
         public bool LoadLinkedProfiles()
         {
-            bool loaded = true;
-            if (File.Exists(m_linkedProfiles))
-            {
-                XmlSerializer serializer = new XmlSerializer(typeof(LinkedProfilesDTO));
-                using StreamReader sr = new StreamReader(m_linkedProfiles);
-                try
+            // No file is the normal state until a profile is linked to a
+            // controller; logging it put an error-sounding line in every
+            // launch's log.
+            SettingsFileStatus status = SettingsFileRecovery.Load(m_linkedProfiles,
+                "The list of linked profiles (LinkedProfiles.xml)", text =>
                 {
+                    XmlSerializer serializer = new XmlSerializer(typeof(LinkedProfilesDTO));
+                    using StringReader sr = new StringReader(text);
                     LinkedProfilesDTO dto = serializer.Deserialize(sr) as LinkedProfilesDTO;
                     dto.MapTo(this);
-                }
-                catch (InvalidOperationException e)
-                {
-                    AppLogger.LogToGui($"LinkedProfiles.xml contains invalid data. Could not be read. {(e.InnerException ?? e).Message}", false);
-                }
-                catch (XmlException e)
-                {
-                    AppLogger.LogToGui($"LinkedProfiles.xml could not be read. Invalid XML syntax. {(e.InnerException ?? e).Message}", false);
-                }
-            }
-            else
+                }, setAsideDamaged: false, out string error);
+            if (status == SettingsFileStatus.Damaged)
             {
-                // No file is the normal state until a profile is linked to a
-                // controller; logging it put an error-sounding line in every
-                // launch's log.
-                loaded = false;
+                AppLogger.LogToGui($"LinkedProfiles.xml could not be read, so no profile is linked to a controller: {error}", true);
             }
 
-            return loaded;
+            return status == SettingsFileStatus.Loaded;
 
             //bool loaded = true;
             //if (File.Exists(m_linkedProfiles))
@@ -9804,18 +9738,7 @@ namespace DS4Windows
                     //Trace.WriteLine(testStr);
                 }
 
-                try
-                {
-                    using (StreamWriter sw = new StreamWriter(output_path, false))
-                    {
-                        sw.Write(testStr);
-                    }
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    AppLogger.LogToGui("Unauthorized Access - Save failed to path: " + m_linkedProfiles, false);
-                    saved = false;
-                }
+                saved = SafeFileWriter.TryWriteAllText(output_path, testStr);
             }
             else
             {
@@ -9885,7 +9808,7 @@ namespace DS4Windows
             configXdoc.AppendChild(Node);
 
             try { configXdoc.Save(m_controllerConfigs); }
-            catch (UnauthorizedAccessException) { AppLogger.LogToGui("Unauthorized Access - Save failed to path: " + m_controllerConfigs, false); saved = false; }
+            catch (Exception e) when (e is UnauthorizedAccessException || e is IOException) { AppLogger.LogToGui("Unauthorized Access - Save failed to path: " + m_controllerConfigs, false); saved = false; }
 
             return saved;
         }
@@ -10312,6 +10235,8 @@ namespace DS4Windows
 
         internal void ResetProfile(int device)
         {
+            loadedProfile[device] = null;
+            unreadProfile[device] = null;
             buttonMouseInfos[device].Reset();
             buttonAbsMouseInfos[device].Reset();
             gyroControlsInf[device].Reset();
@@ -10354,7 +10279,7 @@ namespace DS4Windows
             RSRotation[device] = 0.0;
 
             SXDeadzone[device] = SZDeadzone[device] = DEFAULT_SX_TILT_DEADZONE;
-            SXMaxzone[device] = SZMaxzone[device] = DEFAULT_RUMBLE;
+            SXMaxzone[device] = SZMaxzone[device] = DEFAULT_SX_TILT_MAXZONE;
             SXAntiDeadzone[device] = SZAntiDeadzone[device] = 0.0;
             l2Sens[device] = r2Sens[device] = DEFAULT_ANALOG_SENS;
             LSSens[device] = RSSens[device] = DEFAULT_ANALOG_SENS;
@@ -10364,6 +10289,34 @@ namespace DS4Windows
             scrollSensitivity[device] = 0;
             touchpadInvert[device] = 0;
             btPollRate[device] = DEFAULT_DS4_BT_POLL_RATE;
+
+            // Every setting a profile stores has to be here. One that is missed
+            // keeps the previous profile's value in a new or older profile.
+            // ProfilePersistenceTests fails when one is missing.
+            leftStickDriftXAxis[device] = leftStickDriftYAxis[device] = 0;
+            rightStickDriftXAxis[device] = rightStickDriftYAxis[device] = 0;
+            debouncingMs[device] = 0;
+            inverseRumbleMotors[device] = false;
+            useDs3PitchRollSim[device] = false;
+            outputVirtualTriggerButtons[device] = true;
+            outputDS4TriggerMode[device] = DEFAULT_DS4_TRIGGER_OUTPUT;
+
+            dualSenseRumbleEmulationMode[device] = DualSenseDevice.RumbleEmulationMode.Accurate;
+            useGenericRumbleRescaleForDualSenses[device] = false;
+            dualSenseHapticPowerLevel[device] = 0;
+            dualSenseEnableSpeakerOutput[device] = false;
+            dualSenseHeadsetOnlyAudio[device] = false;
+            dualSenseSpeakerVolume[device] = 128;
+            dualSenseSpeakerCompression[device] = 0;
+            dualSenseSpeakerBassBoost[device] = 0;
+            dualSenseHeadphoneVolume[device] = 128;
+            dualSenseMicrophoneVolume[device] = 128;
+            dualSenseMicrophoneNoiseSuppression[device] = 1;
+            dualSenseAudioCaptureEndpointId[device] = string.Empty;
+            dualSenseAudioSpeakerEndpointId[device] = string.Empty;
+            dualSenseEnableMicrophonePassthrough[device] = false;
+            dualSenseMicrophoneCaptureEndpointId[device] = string.Empty;
+            dualSenseMicrophoneOutputEndpointId[device] = string.Empty;
 
             lsOutputSettings[device].ResetSettings();
             rsOutputSettings[device].ResetSettings();
@@ -10428,6 +10381,8 @@ namespace DS4Windows
             gyroMouseInfo[device].Reset();
 
             gyroMouseHorizontalAxis[device] = 0;
+            gyroMouseStickHorizontalAxis[device] = 0;
+            gyroMouseDZ[device] = MouseCursor.GYRO_MOUSE_DEADZONE;
             gyroMouseToggle[device] = false;
             //squStickInfo[device].lsMode = false;
             //squStickInfo[device].rsMode = false;
@@ -10437,12 +10392,23 @@ namespace DS4Windows
             lsAntiSnapbackInfo[device].timeout = StickAntiSnapbackInfo.DEFAULT_TIMEOUT;
             lsAntiSnapbackInfo[device].delta = StickAntiSnapbackInfo.DEFAULT_DELTA;
             lsAntiSnapbackInfo[device].enabled = StickAntiSnapbackInfo.DEFAULT_ENABLED;
+            rsAntiSnapbackInfo[device].timeout = StickAntiSnapbackInfo.DEFAULT_TIMEOUT;
+            rsAntiSnapbackInfo[device].delta = StickAntiSnapbackInfo.DEFAULT_DELTA;
+            rsAntiSnapbackInfo[device].enabled = StickAntiSnapbackInfo.DEFAULT_ENABLED;
             setLsOutCurveMode(device, 0);
             setRsOutCurveMode(device, 0);
             setL2OutCurveMode(device, 0);
             setR2OutCurveMode(device, 0);
             setSXOutCurveMode(device, 0);
             setSZOutCurveMode(device, 0);
+            // Only the saved text. The input thread may still be reading the
+            // table, which is rebuilt when a custom curve is chosen.
+            lsOutBezierCurveObj[device].CustomDefinition = string.Empty;
+            rsOutBezierCurveObj[device].CustomDefinition = string.Empty;
+            l2OutBezierCurveObj[device].CustomDefinition = string.Empty;
+            r2OutBezierCurveObj[device].CustomDefinition = string.Empty;
+            sxOutBezierCurveObj[device].CustomDefinition = string.Empty;
+            szOutBezierCurveObj[device].CustomDefinition = string.Empty;
             trackballMode[device] = DEFAULT_TRACKBALL_MODE;
             trackballFriction[device] = DEFAULT_TRACKBALL_FRICTION;
             touchpadAbsMouse[device].Reset();
@@ -10450,6 +10416,7 @@ namespace DS4Windows
             touchMStickInfo[device].Reset();
             touchpadButtonMode[device] = TouchButtonActivationMode.Click;
             outputDevType[device] = DEFAULT_OUT_CONT_TYPE;
+            previousOutputDevType[device] = OutContType.None;
             audioHapticsSettings[device] = new AudioHapticsProfileSettings();
             triggerLabSettings[device] = new TriggerLabProfileSettings();
             ds4Mapping = false;

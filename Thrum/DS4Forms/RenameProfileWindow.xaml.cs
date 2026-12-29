@@ -47,6 +47,7 @@ namespace DS4WinWPF.DS4Forms
         /// <param name="profileName">name of current profile</param>
         public void ChangeProfileName(string profileName)
         {
+            renameProfileVM.CurrentName = profileName;
             renameProfileVM.ProfileName = profileName;
         }
 

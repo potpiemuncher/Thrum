@@ -160,6 +160,8 @@ namespace DS4Windows
         private const byte FeedbackSpeakerKindAtomicAudioHaptics = 1;
         private const int AtomicAudioHapticsFeedbackLengthPrefix = 2;
         private const int MaxStreamRecoveryAttempts = 8;
+        // How often a backend that does not answer at all is asked.
+        private const int MaxUnansweredRecoveryAttempts = 2;
         private const int InitialStreamRecoveryBackoffMilliseconds = 50;
         private const int MaximumStreamRecoveryBackoffMilliseconds = 1000;
         private const int MicrophoneDisableRetryMilliseconds = 250;
@@ -313,6 +315,7 @@ namespace DS4Windows
         private long stateWriterGeneration;
         private long stateWriterThreadGeneration;
         private int streamRecoveryAttempts;
+        private long exhaustedStreamGeneration = -1;
         private long replacedPendingPacketCount;
         private long submittedPacketCount;
         private long writtenPacketCount;
@@ -401,6 +404,14 @@ namespace DS4Windows
 
         public ViiperOutDevice(OutContType outputType,
             ViiperVirtualDeviceType viiperType, bool audioOnlySidecar = false)
+            : this(outputType, viiperType, audioOnlySidecar,
+                new ViiperClient(DefaultHost, DefaultPort))
+        {
+        }
+
+        internal ViiperOutDevice(OutContType outputType,
+            ViiperVirtualDeviceType viiperType, bool audioOnlySidecar,
+            ViiperClient client)
         {
             this.outputType = outputType;
             this.viiperType = viiperType;
@@ -417,7 +428,7 @@ namespace DS4Windows
                 GetFeedbackSpeakerMaximumAgeMilliseconds(viiperType),
                 IsDualSenseVirtualType(viiperType) ?
                     FeedbackOrderedControlMaximumAgeMilliseconds : 0);
-            client = new ViiperClient(DefaultHost, DefaultPort);
+            this.client = client;
         }
 
         internal static int GetFeedbackSpeakerQueueCapacity(
@@ -564,6 +575,21 @@ namespace DS4Windows
         internal bool IsRuntimeConnected =>
             connected && Volatile.Read(ref deviceStream) != null;
 
+        /// <summary>
+        /// Stopped after a failure, or its backend is not there any more. A
+        /// stream that is just being reopened does not count.
+        /// </summary>
+        internal override bool IsLost
+        {
+            get
+            {
+                ViiperDeviceStream stream = Volatile.Read(ref deviceStream);
+                return !connected || stream == null ||
+                    ViiperBackendInstance.IsStale(
+                        stream.DeviceLifetime.CompareBackend());
+            }
+        }
+
         internal bool SupportsAtomicAudioHaptics =>
             connected && activeStreamSupportsAtomicAudioHaptics;
 
@@ -635,7 +661,22 @@ namespace DS4Windows
                     $"{status.DisplayText}. Use Settings > VIIPER Virtual Controller Support to install or repair VIIPER and usbip-win2.");
             }
 
-            deviceStream = CreateDeviceStreamWithServerFallback();
+            // From here, so that starting the backend does not count.
+            Stopwatch createTime = Stopwatch.StartNew();
+            ViiperDeviceStream stream = CreateDeviceStreamWithServerFallback();
+            VirtualOutputConnectTiming.Shared.Report(outputType.ToDisplayName() +
+                (audioOnlySidecar ? " audio interface" : " controller"),
+                createTime.Elapsed);
+            StartOnStream(stream);
+        }
+
+        /// <summary>
+        /// The second half of <see cref="Connect"/>, once the device exists.
+        /// Apart so that a test can run a device against its own listener.
+        /// </summary>
+        internal void StartOnStream(ViiperDeviceStream stream)
+        {
+            deviceStream = stream;
             Interlocked.Increment(ref streamGeneration);
             // Which persona the backend accepted was never recorded on success,
             // only on fallback; it decides which feedback paths exist.
@@ -2385,11 +2426,15 @@ namespace DS4Windows
         /// </summary>
         internal static volatile bool ShutdownInProgress;
 
+        // Asks whether the service is stopping, not whether it is running:
+        // running turns true only after Start has plugged in every controller,
+        // so the first virtual controller could not recover until the last one
+        // was up.
         private bool StreamRecoveryAllowed =>
             !writerStopRequested && connected && !ShutdownInProgress &&
-            Program.rootHub?.running != false;
+            Program.rootHub?.ServiceStopping != true;
 
-        private bool TryRecoverStream(string reason, long failedStreamGeneration,
+        internal bool TryRecoverStream(string reason, long failedStreamGeneration,
             byte[] packetToRetry = null)
         {
             if (!StreamRecoveryAllowed)
@@ -2416,6 +2461,15 @@ namespace DS4Windows
                 {
                     QueueRetryStatePacket(packetToRetry);
                     return true;
+                }
+
+                // The reader and the writer both come here when a stream
+                // breaks. The second one waited on the lock while the first
+                // tried everything; trying it all again cannot help.
+                if (Volatile.Read(ref exhaustedStreamGeneration) ==
+                    failedStreamGeneration)
+                {
+                    return false;
                 }
 
                 ViiperDeviceStream interruptedStream = deviceStream;
@@ -2451,8 +2505,14 @@ namespace DS4Windows
                     }
 
                     Volatile.Write(ref streamRecoveryAttempts, attempt);
+                    bool deviceConfirmed = false;
                     try
                     {
+                        // A backend accepts a stream for a device it does not
+                        // have and only then closes it, which looked like a
+                        // recovery followed by a new failure, without end.
+                        client.ConfirmDevice(interruptedStream.DeviceLifetime);
+                        deviceConfirmed = true;
                         ViiperDeviceStream replacement =
                             client.OpenExistingDeviceStream(
                                 interruptedStream.BusId,
@@ -2493,14 +2553,26 @@ namespace DS4Windows
                             false);
                         return true;
                     }
+                    catch (ViiperDeviceLostException ex)
+                    {
+                        lastError = ex;
+                        break;
+                    }
                     catch (Exception ex)
                     {
                         lastError = ex;
+                        if (!deviceConfirmed &&
+                            attempt >= MaxUnansweredRecoveryAttempts)
+                        {
+                            break;
+                        }
                     }
                 }
 
+                Volatile.Write(ref exhaustedStreamGeneration,
+                    failedStreamGeneration);
                 AppLogger.LogToGui(
-                    $"VIIPER {viiperType} transport recovery exhausted {MaxStreamRecoveryAttempts} attempts without removing the virtual device: {lastError?.Message}",
+                    $"VIIPER {viiperType} stream could not be reopened after {Volatile.Read(ref streamRecoveryAttempts)} attempt(s): {lastError?.Message}",
                     true);
                 return false;
             }
@@ -3311,11 +3383,13 @@ namespace DS4Windows
                 // connected is read again after recovery: a Stop that raced it
                 // is not a failure worth a warning.
                 string why = DescribeStreamError(ex);
+                // Without a reader the device is of no use, so it fails here
+                // rather than at some later write.
                 if (connected &&
                     !TryRecoverStream("feedback reader stopped: " + why, readStreamGeneration) &&
-                    connected && !ShutdownInProgress)
+                    connected)
                 {
-                    AppLogger.LogToGui($"VIIPER {viiperType} feedback reader stopped: {why}", true);
+                    LogSubmitFailure("feedback reader stopped: " + why);
                 }
             }
             catch (SocketException ex)
@@ -3324,9 +3398,9 @@ namespace DS4Windows
                 if (connected &&
                     !TryRecoverStream("feedback reader stopped due to socket error: " + why,
                         readStreamGeneration) &&
-                    connected && !ShutdownInProgress)
+                    connected)
                 {
-                    AppLogger.LogToGui($"VIIPER {viiperType} feedback reader stopped due to socket error: {why}", true);
+                    LogSubmitFailure("feedback reader stopped due to socket error: " + why);
                 }
             }
             catch (ObjectDisposedException)
@@ -4638,16 +4712,30 @@ namespace DS4Windows
             return result;
         }
 
+        /// <summary>
+        /// Raised once when this device stopped working for good while it was
+        /// in use, after it has been taken down. Not raised for a
+        /// <see cref="Disconnect"/> that somebody asked for. Runs on one of
+        /// this device's own threads, so a listener must not wait on it.
+        /// </summary>
+        internal event Action<ViiperOutDevice> OutputFailed;
+
         private void LogSubmitFailure(string message)
         {
             connected = false;
-            Disconnect();
             if (Interlocked.Exchange(ref submitFailureLogged, 1) == 1)
             {
+                // The first thread to notice does all of this.
                 return;
             }
 
-            AppLogger.LogToGui($"VIIPER {viiperType} output stopped: {message}", true);
+            Disconnect();
+            if (!ShutdownInProgress)
+            {
+                AppLogger.LogToGui($"VIIPER {viiperType} output stopped: {message}", true);
+            }
+
+            OutputFailed?.Invoke(this);
         }
     }
 
@@ -4985,6 +5073,9 @@ namespace DS4Windows
     {
         private const int ApiReceiveTimeoutMs = 5000;
         private const int StreamReceiveTimeoutMs = 0;
+        // Disconnect waits for a recovery that is under way, so this one may
+        // not take long.
+        private const int ConfirmReceiveTimeoutMs = 2000;
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -5010,6 +5101,11 @@ namespace DS4Windows
         {
             // The sweep that gates this now runs once per creation attempt, at the
             // ladder entry in CreateDeviceStream, rather than once per persona rung.
+            //
+            // Read before the first request: if the backend is replaced while
+            // the device is being created, the device then counts as stale and
+            // is given up, rather than as belonging to a backend it is not on.
+            ViiperBackendInstance backend = ViiperBackendInstance.ReadCurrent();
             ViiperBusCreateResponse bus = SendRequest<ViiperBusCreateResponse>("bus/create", "0");
             ViiperDeviceResponse device = null;
             int usbipPort = -1;
@@ -5033,11 +5129,18 @@ namespace DS4Windows
                     : ViiperUsbipPortManager.FindLocalViiperPort(bus.BusId, device.DevId);
                 ViiperUsbipPortManager.RegisterActivePort(usbipPort);
                 ViiperUsbipPortManager.DetachDuplicateLocalViiperPorts(bus.BusId, device.DevId, usbipPort);
-                return OpenStream(bus.BusId, device.DevId, usbipPort);
+                return OpenStream(bus.BusId, device.DevId, usbipPort,
+                    backend: backend);
             }
             catch
             {
                 ViiperUsbipPortManager.UnregisterActivePort(usbipPort);
+                if (ViiperBackendInstance.IsStale(
+                    ViiperBackendInstance.CompareWithCurrent(backend)))
+                {
+                    // On a new backend these numbers are somebody else's.
+                    throw;
+                }
 
                 if (device != null && !string.IsNullOrEmpty(device.DevId))
                 {
@@ -5126,6 +5229,51 @@ namespace DS4Windows
                 "VIIPER did not return the matching device for the microphone-interface query.");
         }
 
+        /// <summary>
+        /// Returns when the backend that made this device answers and still
+        /// has it. Throws <see cref="ViiperDeviceLostException"/> when it is
+        /// certain that it cannot be reached again, and another
+        /// <see cref="IOException"/> when nothing useful was answered.
+        /// </summary>
+        internal void ConfirmDevice(ViiperVirtualDeviceLifetime deviceLifetime)
+        {
+            ViiperBackendMatch backend = deviceLifetime.CompareBackend();
+            if (ViiperBackendInstance.IsStale(backend))
+            {
+                throw new ViiperBackendLostException(backend);
+            }
+
+            string raw = SendRequestRaw($"bus/{deviceLifetime.BusId}/list",
+                receiveTimeout: ConfirmReceiveTimeoutMs);
+            ViiperApiError error;
+            ViiperListedDevice[] devices;
+            try
+            {
+                error = JsonSerializer.Deserialize<ViiperApiError>(raw, JsonOptions);
+                devices = JsonSerializer.Deserialize<ViiperBusDevicesResponse>(
+                    raw, JsonOptions)?.Devices;
+            }
+            catch (JsonException ex)
+            {
+                throw new IOException(
+                    "VIIPER did not answer with a device list.", ex);
+            }
+
+            if (error?.Status == 404 || devices != null &&
+                !Array.Exists(devices, device => string.Equals(device.DevId,
+                    deviceLifetime.DevId, StringComparison.Ordinal)))
+            {
+                throw new ViiperDeviceLostException(
+                    "VIIPER no longer has this virtual controller.");
+            }
+
+            if (devices == null)
+            {
+                throw new IOException(
+                    "VIIPER did not answer with a device list.");
+            }
+        }
+
         public ViiperDeviceStream OpenExistingDeviceStream(uint busId,
             string devId, int usbipPort)
         {
@@ -5153,12 +5301,20 @@ namespace DS4Windows
                     nameof(deviceLifetime));
             }
 
+            ViiperBackendMatch backend = deviceLifetime?.CompareBackend() ??
+                ViiperBackendMatch.Unknown;
+            if (ViiperBackendInstance.IsStale(backend))
+            {
+                throw new ViiperBackendLostException(backend);
+            }
+
             return OpenStream(busId, devId, usbipPort, deviceLifetime);
         }
 
         private ViiperDeviceStream OpenStream(uint busId, string devId,
             int usbipPort,
-            ViiperVirtualDeviceLifetime deviceLifetime = null)
+            ViiperVirtualDeviceLifetime deviceLifetime = null,
+            ViiperBackendInstance backend = null)
         {
             TcpClient tcp = Connect(StreamReceiveTimeoutMs);
             try
@@ -5167,7 +5323,7 @@ namespace DS4Windows
                 byte[] request = Encoding.UTF8.GetBytes($"bus/{busId}/{devId}\0");
                 stream.Write(request, 0, request.Length);
                 deviceLifetime ??= new ViiperVirtualDeviceLifetime(busId,
-                    devId, usbipPort, RemoveDevice);
+                    devId, usbipPort, RemoveDevice, backend: backend);
                 return new ViiperDeviceStream(tcp, stream, deviceLifetime);
             }
             catch
@@ -5222,9 +5378,10 @@ namespace DS4Windows
             return JsonSerializer.Deserialize<T>(raw, JsonOptions);
         }
 
-        private string SendRequestRaw(string path, string payload = null)
+        private string SendRequestRaw(string path, string payload = null,
+            int receiveTimeout = ApiReceiveTimeoutMs)
         {
-            using TcpClient tcp = Connect(ApiReceiveTimeoutMs);
+            using TcpClient tcp = Connect(receiveTimeout);
             NetworkStream stream = tcp.GetStream();
             string request = string.IsNullOrEmpty(payload) ? path : $"{path} {payload}";
             byte[] requestBytes = Encoding.UTF8.GetBytes(request + "\0");
@@ -5378,7 +5535,11 @@ namespace DS4Windows
     internal static class ViiperUsbipPortManager
     {
         private static readonly object ActivePortsLock = new object();
-        private static readonly HashSet<int> ActivePorts = new HashSet<int>();
+        // Port number to how many of our devices hold it. A number comes free
+        // the moment its backend dies and the next device gets it again, so the
+        // old device's teardown must not take it off the new one: device
+        // detection would then open our own virtual pad as a real controller.
+        private static readonly Dictionary<int, int> ActivePorts = new Dictionary<int, int>();
 
         /// <summary>
         /// Reads the imported usbip ports, reports — without touching — any
@@ -5412,12 +5573,17 @@ namespace DS4Windows
         /// lifetime object that created a port detaches that exact port).
         /// </para>
         /// </summary>
-        public static ViiperImportObservation ObserveLocalImports()
+        public static ViiperImportObservation ObserveLocalImports() =>
+            ObserveLocalImports(TryRunUsbip);
+
+        /// <summary>The same pass with the usbip client given, for tests.</summary>
+        internal static ViiperImportObservation ObserveLocalImports(
+            UsbipRunner runUsbip)
         {
             HashSet<int> activePorts;
             lock (ActivePortsLock)
             {
-                activePorts = new HashSet<int>(ActivePorts);
+                activePorts = new HashSet<int>(ActivePorts.Keys);
             }
 
             // With usbip.exe absent every attempt fails the same way; report
@@ -5435,7 +5601,7 @@ namespace DS4Windows
             {
                 int queryFailuresBefore = failedQueries;
                 IReadOnlyList<UsbipPortBlock> ports =
-                    GetImportedPorts(RecordQueryFailure);
+                    GetImportedPorts(RecordQueryFailure, runUsbip);
                 if (failedQueries == queryFailuresBefore)
                 {
                     observed = true;
@@ -5544,7 +5710,7 @@ namespace DS4Windows
                 for (int attempt = 0; attempt < 15; attempt++)
                 {
                     IReadOnlyList<UsbipPortBlock> ports =
-                        GetImportedPorts(RecordQueryFailure);
+                        GetImportedPorts(RecordQueryFailure, TryRunUsbip);
                     int match = SelectUniqueLocalBusidMatch(ports, remoteBusId,
                         out int matchCount);
                     if (match >= 0)
@@ -5703,7 +5869,8 @@ namespace DS4Windows
 
             lock (ActivePortsLock)
             {
-                ActivePorts.Add(port);
+                ActivePorts.TryGetValue(port, out int holders);
+                ActivePorts[port] = holders + 1;
             }
         }
 
@@ -5716,7 +5883,15 @@ namespace DS4Windows
 
             lock (ActivePortsLock)
             {
-                ActivePorts.Remove(port);
+                if (ActivePorts.TryGetValue(port, out int holders) &&
+                    holders > 1)
+                {
+                    ActivePorts[port] = holders - 1;
+                }
+                else
+                {
+                    ActivePorts.Remove(port);
+                }
             }
         }
 
@@ -5729,7 +5904,7 @@ namespace DS4Windows
 
             lock (ActivePortsLock)
             {
-                return ActivePorts.Contains(port);
+                return ActivePorts.ContainsKey(port);
             }
         }
 
@@ -5743,39 +5918,42 @@ namespace DS4Windows
             if (!TryRunUsbip(new[] { "detach", "-p", port.ToString() }, out _, out string error,
                 out int exitCode))
             {
-                if (string.IsNullOrWhiteSpace(error))
-                {
-                    // At sign-out usbip.exe is often ended by Windows before it
-                    // prints anything; the line used to end in an empty reason.
-                    error = $"usbip.exe exited with code 0x{exitCode:X8} and printed nothing";
-                }
-
-                AppLogger.LogToGui($"VIIPER could not detach usbip port {port} ({reason}): {error}", true);
+                AppLogger.LogToGui($"VIIPER could not detach usbip port {port} ({reason}): {DescribeUsbipFailure(error, exitCode)}", true);
                 return;
             }
 
             AppLogger.LogToGui($"VIIPER detached usbip port {port} ({reason}).", false);
         }
 
+        /// <summary>
+        /// What usbip.exe said, or its exit code when it said nothing. At
+        /// sign-out Windows often ends it before it prints anything.
+        /// </summary>
+        private static string DescribeUsbipFailure(string error, int exitCode) =>
+            string.IsNullOrWhiteSpace(error)
+                ? $"usbip.exe exited with code 0x{exitCode:X8} and printed nothing"
+                : error;
+
         private static IReadOnlyList<UsbipPortBlock> GetImportedPorts() =>
-            GetImportedPorts(error => WarnPortQueryFailures(1, error));
+            GetImportedPorts(error => WarnPortQueryFailures(1, error),
+                TryRunUsbip);
 
         /// <summary>
         /// Lists the imported usbip ports. A failed query is handed to
         /// <paramref name="onQueryError"/> rather than logged here, so retry
         /// loops can fold identical failures into one warning instead of one
         /// per attempt (Phase 2 VM validation, incidental defect 2).
+        ///
+        /// <para>Every failure is reported, one without any text included: a
+        /// silent failure used to pass for "no ports are imported".</para>
         /// </summary>
         private static IReadOnlyList<UsbipPortBlock> GetImportedPorts(
-            Action<string> onQueryError)
+            Action<string> onQueryError, UsbipRunner runUsbip)
         {
-            if (!TryRunUsbip(new[] { "port" }, out string output, out string error))
+            if (!runUsbip(new[] { "port" }, out string output, out string error,
+                out int exitCode))
             {
-                if (!string.IsNullOrWhiteSpace(error))
-                {
-                    onQueryError(error);
-                }
-
+                onQueryError(DescribeUsbipFailure(error, exitCode));
                 return Array.Empty<UsbipPortBlock>();
             }
 
@@ -5898,12 +6076,11 @@ namespace DS4Windows
             return int.TryParse(trimmed.Substring(start, colon - start), out port);
         }
 
-        private static bool TryRunUsbip(string[] arguments, out string output, out string error)
-        {
-            return TryRunUsbip(arguments, out output, out error, out _);
-        }
+        /// <summary>Runs usbip.exe. False when it could not run or failed.</summary>
+        internal delegate bool UsbipRunner(string[] arguments,
+            out string output, out string error, out int exitCode);
 
-        private static bool TryRunUsbip(string[] arguments, out string output, out string error,
+        internal static bool TryRunUsbip(string[] arguments, out string output, out string error,
             out int exitCode)
         {
             output = string.Empty;
@@ -5918,24 +6095,22 @@ namespace DS4Windows
 
             try
             {
-                using Process process = new Process
+                var startInfo = new ProcessStartInfo
                 {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = usbipPath,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        CreateNoWindow = true,
-                    },
+                    FileName = usbipPath,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
                 };
 
                 foreach (string argument in arguments)
                 {
-                    process.StartInfo.ArgumentList.Add(argument);
+                    startInfo.ArgumentList.Add(argument);
                 }
 
-                process.Start();
+                using Process process =
+                    ViiperSetupManager.LaunchProcess(startInfo);
                 if (!process.WaitForExit(4000))
                 {
                     try
@@ -6022,14 +6197,22 @@ namespace DS4Windows
         private readonly Action<int> unregisterPort;
         private readonly Action<uint, string> removeDevice;
         private readonly Action observeImports;
+        private readonly ViiperBackendInstance backend;
+        private readonly Func<ViiperBackendInstance, ViiperBackendMatch>
+            compareBackend;
         private int disposed;
 
         internal ViiperVirtualDeviceLifetime(uint busId, string devId,
             int usbipPort, Action<uint, string> removeDevice,
             Action<int, string> detachPort = null,
             Action<int> unregisterPort = null,
-            Action observeImports = null)
+            Action observeImports = null,
+            ViiperBackendInstance backend = null,
+            Func<ViiperBackendInstance, ViiperBackendMatch> compareBackend = null)
         {
+            this.backend = backend;
+            this.compareBackend = compareBackend ??
+                ViiperBackendInstance.CompareWithCurrent;
             this.busId = busId;
             this.devId = devId ?? throw new ArgumentNullException(nameof(devId));
             this.usbipPort = usbipPort;
@@ -6060,6 +6243,22 @@ namespace DS4Windows
 
         internal bool IsDisposed => Volatile.Read(ref disposed) == 1;
 
+        /// <summary>
+        /// Whether the backend this device was created on is still the one
+        /// answering. See <see cref="ViiperBackendInstance"/>.
+        /// </summary>
+        internal ViiperBackendMatch CompareBackend()
+        {
+            try
+            {
+                return compareBackend(backend);
+            }
+            catch
+            {
+                return ViiperBackendMatch.Unknown;
+            }
+        }
+
         public void Dispose()
         {
             if (Interlocked.Exchange(ref disposed, 1) == 1)
@@ -6067,10 +6266,25 @@ namespace DS4Windows
                 return;
             }
 
+            // The device ended with its backend: the driver drops the port when
+            // the connection breaks. Its port, bus and device numbers may
+            // already belong to a new device, so nothing is detached or removed
+            // by them. The observe pass below still names a leftover.
+            ViiperBackendMatch match = CompareBackend();
+            bool stale = ViiperBackendInstance.IsStale(match);
+            if (stale)
+            {
+                ControlService.StartupDiag(
+                    $"VIIPER device bus={busId} dev={devId} usbipPort={usbipPort} not detached or removed: its backend ({backend}) is {match}.");
+            }
+
             try
             {
-                detachPort?.Invoke(usbipPort,
-                    $"{ProductInfo.ProductName} VIIPER device stopped");
+                if (!stale)
+                {
+                    detachPort?.Invoke(usbipPort,
+                        $"{ProductInfo.ProductName} VIIPER device stopped");
+                }
             }
             catch
             {
@@ -6086,7 +6300,10 @@ namespace DS4Windows
 
             try
             {
-                removeDevice?.Invoke(busId, devId);
+                if (!stale)
+                {
+                    removeDevice?.Invoke(busId, devId);
+                }
             }
             catch
             {

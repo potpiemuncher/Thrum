@@ -2601,7 +2601,10 @@ namespace DS4Windows
         /// Report event to resume being invoked after
         /// </summary>
         /// <param name="act">Action to execute in current thread</param>
-        public void HaltReportingRunAction(Action act)
+        /// <returns>False when the input thread stayed busy for the whole
+        /// wait (plugging a virtual controller runs on it), in which case
+        /// <paramref name="act"/> was NOT run.</returns>
+        public bool HaltReportingRunAction(Action act)
         {
             // Wait for controller to be in a wait period
             bool result = readWaitEv.Wait(millisecondsTimeout: 500);
@@ -2627,6 +2630,22 @@ namespace DS4Windows
                     // input frozen for the rest of the session.
                     fireReport = true;
                 }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Runs <paramref name="act"/> with reports paused, or without the pause
+        /// when the input thread stays busy. Use this for profile loads: a load
+        /// that was skipped left the old settings live under the new profile's
+        /// name, and the next quick edit saved them over that profile.
+        /// </summary>
+        public void RunWithReportingPaused(Action act)
+        {
+            if (!HaltReportingRunAction(act))
+            {
+                act?.Invoke();
             }
         }
 

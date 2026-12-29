@@ -20,9 +20,9 @@ public class SpecialActionViewModel : NotifyDataErrorBase
         holdInterval = action.delayTime;
     }
 
-    public void SaveAction(SpecialAction action, bool edit = false)
+    public bool SaveAction(SpecialAction action, bool edit = false)
     {
-        Global.SaveAction(action.name, action.controls, actionIndex, $"{holdInterval.ToString("#.##", Global.configFileDecimalCulture)}", edit, holdInterval);
+        return Global.SaveAction(action.name, action.controls, actionIndex, $"{holdInterval.ToString("#.##", Global.configFileDecimalCulture)}", edit, holdInterval);
     }
 
     public override bool IsValid(SpecialAction action)
@@ -34,7 +34,8 @@ public class SpecialActionViewModel : NotifyDataErrorBase
 
         if (holdInterval < 0 || holdInterval > 60)
         {
-            holdIntervalErrors.Add("Interval not valid");
+            valid = false;
+            holdIntervalErrors.Add("Enter a hold time between 0 and 60 seconds, then save again.");
             errors["HoldInterval"] = holdIntervalErrors;
             RaiseErrorsChanged("HoldInterval");
         }

@@ -280,3 +280,81 @@ A guided pass on the owner's PC (Bluetooth DualSense, Native PS5 mode, virtual a
 - Passed without changes: Auto Profiles (switch to the rule's profile, revert to default, and decision #12: an Overview edit while the auto profile was active changed only that profile's file); the virtual microphone with the microphone toggle on; a controller power cycle during haptics streaming (back in 10 s); sleep and resume (one Stop at sleep, "Waking Up From Suspend" once, one Start 5 s after wake, virtual pad back 7 s after wake).
 - Seen, not changed: after a wake or a Thrum restart Steam opens the pad in the gap before Thrum starts, so Thrum falls back to shared mode and shows the #18 warning until the pad is reconnected. Steam listed only the virtual pad, so no double input was seen. A stuck Overview tooltip was drawn over the Native PS5 card once.
 - Build 0 warnings with the CI settings; 1,208 tests pass.
+
+## Beta 3 review (2026-12-28)
+
+A review of the released 0.9.0-beta.3 (`ab439f4`), followed by fixes for what
+it found, including the October audit findings that were still live. Each area
+was fixed on its own branch and merged with a full test run. One play
+session over Bluetooth went well; `RELEASE-READINESS.md` lists what is still to
+be checked.
+
+### Shutdown and saving
+
+- Exit and Windows sign-out: settings are saved before the controllers are released, within a time budget, so a slow release can no longer lose them. Quick edits still waiting to be saved are included.
+- `Global.SaveProfile` reports whether it saved. A profile load is no longer skipped when the input thread is busy.
+- Special actions, linked profiles and output slots are written through a temporary file with a backup. A damaged `Actions.xml` is set aside once and restored from the backup, or started new.
+- A locked file is no longer treated as a damaged one, and Thrum does not save over a settings file it could not read.
+- First run: a failed save says so and stops startup; missing or locked old settings no longer crash it.
+
+### Profiles
+
+- Settings missing from a profile load as the real defaults, and a load resets every setting first. New profiles used to inherit about 20 settings from the previous one. Old profiles that lack a setting can feel different.
+- Touchpad trackball, friction and rotation are saved correctly. A rotation that had already collapsed to about 0 in a saved profile stays lost.
+- Decimals are read and written the same way in every app language.
+- Shift extras, colours, duplicate controls, cleared lightbar macros and the calibration hold time survive a save and load.
+- A rename updates controller slots, linked profiles, Auto Profiles rules, Load a Profile actions and mute-button profiles.
+- DS3 pitch and roll simulation is kept per controller.
+
+### Controller input
+
+- Each gyro mode has its own Toggle setting and state. The Toggle box under Controls no longer affects Mouse or Mouse Joystick.
+- Toggle keys, macros and delayed special actions are tracked per controller and button, on all eight slots.
+- A "Press a key" action always releases its key. A "Load a Profile" action that names a missing profile keeps the current one.
+- FakerInput adds up gyro, touchpad and stick movement instead of keeping only the last.
+- Gyro smoothing, debounce changes, the absolute touchpad range and diagonal scrolling work as shown. Smooth Weight above 0.5 now smooths.
+- A button's own lightbar colour is shown again.
+- HidHide: a list or state that could not be read is never written back. An entry Thrum did not add stays after Stop, with one log line.
+
+### Audio and haptics
+
+- A wired DualSense in Native PS5 mode gets the game's haptics; Audio Haptics stands aside only while they run.
+- Speaker, microphone and haptics choose the real controller, not the virtual one with the same name, and keep looking until it appears.
+- Bluetooth Audio Haptics sends only the vibration and the haptics mode bits. Lightbar, player LEDs, triggers and microphone stay as the profile has them (C316).
+- Audio Haptics from an app over Bluetooth now puts the controller in haptics mode, as the other sources already did.
+- The haptics streamer follows a changed Windows audio device during silence, and a gain of 0 % is off.
+- The microphone and app capture close without holding the lock their own thread needs.
+- USB selective suspend is put back in every case, including a cancelled start. DualShock 4 speaker audio that piled up during a stall is dropped.
+
+### Interface
+
+- Every way of switching a profile uses one method. The tray, a touchpad swipe and the command line did nothing until the Controllers page had been opened.
+- Nothing loads another profile over the one open in the editor. An Auto Profiles rule used to wipe the unsaved edits, or Save wrote the rule's settings into the profile being edited.
+- Closing the editor or Thrum with unsaved changes asks Save, Discard or Cancel. Sign-out asks nothing.
+- A profile, rename, deletion or special action that could not be saved changes nothing, and a message says so. A locked or damaged profile does not open or load.
+- Special actions with a missing setting are not saved. A rename updates every profile; a removal asks first.
+- The macro recorder listens to the controller being edited. Touching a stick or the touchpad opens the right control.
+- The first-run wizard follows VIIPER setup to its end. The driver question comes when an output is chosen, not when the editor opens; opening it could start the backend.
+- The tray menu shows the real slot numbers. Only one copy of Thrum starts. The notice about repaired settings no longer holds up the controllers.
+
+### Backend, setup and network
+
+- Virtual controllers connect without a two-second wait: the pinned backend is a new build that attaches to 127.0.0.1 instead of `localhost`. Measured on the development PC: 2,032 ms before, 1.7 ms after (median of 8 attaches each). The build also ends the attach attempts an older backend left in the driver, which would plug the same controller in twice after an upgrade.
+- An older backend is updated with Thrum: the installer replaces it after the program files (`Thrum.exe -viiperbackendupdate`, not elevated), and the main window offers "Update now" to everybody else. Before, a new version changed only the pin: the installed backend stayed until Install / Repair ran, and nothing said so. Only builds Thrum itself installed are replaced; other apps share the folder. A new backend that does not start is replaced by the previous one.
+- The restart after setup asks about unsaved profile changes before it begins, so Cancel keeps the editor open. It used to ask while Thrum was already closing, when Cancel lost the changes, and to ask whether to disconnect the controllers, when No was ignored.
+- Virtual controllers come back by themselves after the backend was lost (tries after 1, 3 and 10 seconds), or one message says what to do.
+- Each virtual device remembers the backend process it was created on, so a restarted backend's new devices are not taken over or removed by old numbers.
+- The chosen output slot is used, and a dead permanent device is replaced.
+- An unreadable answer no longer counts as "nothing is attached" before the backend is stopped or the driver replaced.
+- Setup keeps its downloads in a folder only administrators can open, and loads PowerShell modules from Windows only.
+- The OSC server listens on this PC only, unless "Accept messages from other devices" is on. **Behaviour change** for anyone who sends OSC from a phone or another PC.
+- The custom exe name works, and unsafe names are refused. The OpenRGB server, which nothing could turn on, is removed.
+
+### Tests, packaging and workflows
+
+- The test run cannot start the backend, usbip or setup, and fails if a test tries.
+- The build fails when fewer than 1,300 tests are found.
+- Only the Thrum folder is packed, and the zip must match its file list. The installer removes files the new version no longer has.
+- Workflow actions are pinned to commits. The release is built by a job that can only read the repository; a small second job checks the files and publishes them.
+
+Build 0 warnings; 1,577 tests pass (1,208 before the review).

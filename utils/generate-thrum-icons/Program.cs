@@ -18,7 +18,7 @@
 using System.Drawing;
 using Thrum.IconGenerator;
 
-// Regenerates Thrum's placeholder icon set into DS4Windows/Resources.
+// Regenerates Thrum's placeholder icon set into Thrum/Resources.
 //
 //     dotnet run --project utils/generate-thrum-icons [output-directory]
 //
@@ -82,8 +82,9 @@ static string ResolveDefaultOutputDirectory()
     var directory = new DirectoryInfo(AppContext.BaseDirectory);
     while (directory is not null)
     {
-        string candidate = Path.Combine(directory.FullName, "DS4Windows", "Resources");
-        if (Directory.Exists(candidate))
+        string candidate = Path.Combine(directory.FullName, "Thrum", "Resources");
+        if (File.Exists(Path.Combine(directory.FullName, "Thrum.sln")) &&
+            Directory.Exists(candidate))
         {
             return candidate;
         }
@@ -92,6 +93,6 @@ static string ResolveDefaultOutputDirectory()
     }
 
     throw new DirectoryNotFoundException(
-        "Could not locate DS4Windows/Resources above " + AppContext.BaseDirectory +
+        "Could not locate Thrum/Resources above " + AppContext.BaseDirectory +
         ". Pass the output directory as the first argument.");
 }

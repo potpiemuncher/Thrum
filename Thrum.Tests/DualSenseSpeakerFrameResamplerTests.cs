@@ -160,12 +160,13 @@ namespace DS4Windows.Tests
 
             converter.ConvertNominalFrame(source, 0, output, 0);
             converter.ConvertNominalFrame(source, 0, output, 0);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration = 0; iteration < 1000; iteration++)
+            long allocated = DS4WindowsTests.HotPathAllocation.PerRound(() =>
             {
-                converter.ConvertNominalFrame(source, 0, output, 0);
-            }
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                for (int iteration = 0; iteration < 1000; iteration++)
+                {
+                    converter.ConvertNominalFrame(source, 0, output, 0);
+                }
+            });
 
             Assert.AreEqual(0L, allocated,
                 "The fixed-frame realtime path allocated after warmup.");
@@ -383,13 +384,14 @@ namespace DS4Windows.Tests
                 capacity);
             converter.Convert(source, 0, source.Length, output, 0,
                 capacity);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration = 0; iteration < 1000; iteration++)
+            long allocated = DS4WindowsTests.HotPathAllocation.PerRound(() =>
             {
-                converter.Convert(source, 0, source.Length, output, 0,
-                    capacity);
-            }
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                for (int iteration = 0; iteration < 1000; iteration++)
+                {
+                    converter.Convert(source, 0, source.Length, output, 0,
+                        capacity);
+                }
+            });
 
             Assert.AreEqual(0L, allocated,
                 "The fixed-block PCM path allocated after warmup.");
@@ -410,13 +412,14 @@ namespace DS4Windows.Tests
                 capacity);
             converter.Convert(source, 0, source.Length, output, 0,
                 capacity);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration = 0; iteration < 1000; iteration++)
+            long allocated = DS4WindowsTests.HotPathAllocation.PerRound(() =>
             {
-                converter.Convert(source, 0, source.Length, output, 0,
-                    capacity);
-            }
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                for (int iteration = 0; iteration < 1000; iteration++)
+                {
+                    converter.Convert(source, 0, source.Length, output, 0,
+                        capacity);
+                }
+            });
 
             Assert.AreEqual(0L, allocated,
                 "The unity-rate PCM path allocated after warmup.");

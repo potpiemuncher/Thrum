@@ -49,6 +49,11 @@ namespace DS4WinWPF.DS4Forms
             DataContext = touchButtonVM;
         }
 
+        public void RegisterDataContext()
+        {
+            DataContext = touchButtonVM;
+        }
+
         public void UnregisterDataContext()
         {
             DataContext = null;

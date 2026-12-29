@@ -59,7 +59,9 @@ public static class AudioHapticsStreamerMapping
     /// <c>DualSenseControllerOptions.BTHaptics*</c>.</returns>
     public static BTHapticsOptions Map(AudioHapticsProfileSettings settings)
     {
-        if (settings == null || !settings.Enabled)
+        // 0 % is off. The streamer's gain has a floor of 0.1, so the slider's
+        // lowest position used to keep vibrating faintly.
+        if (settings == null || !settings.Enabled || settings.GainPercent <= 0)
         {
             return new BTHapticsOptions(
                 DualSenseControllerOptions.HapticsMode.Off,

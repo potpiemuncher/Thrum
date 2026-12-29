@@ -35,6 +35,17 @@
     Remove any pre-existing VIIPER logon entry (the HKCU Run value and/or the
     RunVIIPER task). Without this, an existing entry is only reported.
 
+.PARAMETER BackendOnly
+    Bring an installed VIIPER backend to the pinned release and leave the driver
+    alone. Needs no administrator rights: the backend is in the user's own
+    folder. Installs nothing where no backend is installed, replaces only a
+    backend an earlier version of Thrum installed, and puts it back when the new
+    one does not start.
+
+.PARAMETER Unattended
+    With -BackendOnly: nobody was asked, so a backend that may be serving
+    virtual controllers is not replaced. Passed by the Thrum installer.
+
 .PARAMETER AppExecutable
     Full path to the application executable that provides the installer policy.
     Defaults to the executable next to this script's parent folder. Setup
@@ -50,7 +61,9 @@
 
 .NOTES
     Exit codes: 0 success (driver pair validated), 1 refused or failed,
-    3 installed but validation deferred until Windows restarts.
+    3 installed but validation deferred until Windows restarts, 4 nothing
+    changed, restart Windows first. With -BackendOnly: 0 up to date, 5 not
+    updated and the installed backend is in place.
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
     Justification = 'Interactive console script: its status text is for the person running it, not pipeline output.')]
@@ -60,9 +73,17 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
     Scope = 'Function', Target = 'Start-AndVerifyViiper',
     Justification = 'Private helper of a setup script that runs as one elevated unit and offers no -WhatIf.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+    Scope = 'Function', Target = 'New-AdminOnlyFolder',
+    Justification = 'Private helper of a setup script that runs as one elevated unit and offers no -WhatIf.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+    Scope = 'Function', Target = 'Update-InstalledViiper',
+    Justification = 'Private helper of a setup script that runs as one unit and offers no -WhatIf.')]
 param(
     [switch]$NoPause,
     [switch]$RemoveViiperAutostart,
+    [switch]$BackendOnly,
+    [switch]$Unattended,
     [string]$AppExecutable,
     [string]$UsbipInstallerFile,
     [string]$ViiperBackendFile
@@ -70,6 +91,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+# Only the modules of Windows itself. The default list begins with a folder in
+# the user's documents, and a module there could replace Get-FileHash or any
+# other command below, as administrator.
+$env:PSModulePath = "$PSHOME\Modules"
 $script:ExitCode = 0
 $script:RebootRecommended = $false
 $script:DriverValidated = $false
@@ -78,7 +103,12 @@ $script:RestartBeforeUpgrade = $false
 $script:ViiperLeftInPlace = $false
 $script:InstallDir = Join-Path $env:LOCALAPPDATA "VIIPER"
 $script:LogPath = Join-Path $script:InstallDir "install.log"
-$script:TempDir = Join-Path ([IO.Path]::GetTempPath()) (
+# Not the user's temp folder: any program of the user could swap a file there
+# after it was checked and before it runs as administrator. Its ACL is set in
+# New-AdminOnlyFolder. The path does not come from an environment variable
+# because users can override those.
+$script:TempDir = Join-Path (
+    [Environment]::GetFolderPath("CommonApplicationData")) (
     "Thrum-VIIPER-Setup-" + [Guid]::NewGuid().ToString("N"))
 
 # Kept in step with ProductInfo.ExeBaseName by a guard test; this script cannot
@@ -116,6 +146,75 @@ function Test-Administrator {
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     return $principal.IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+<#
+    Full access for administrators and SYSTEM, nothing for anybody else, and
+    nothing inherited. OWNER RIGHTS (S-1-3-4) is limited to reading: without
+    that entry the owner of a file can always change its permissions, and a
+    file made here could belong to the user's own account.
+#>
+function Get-AdminOnlySecurity {
+    $security = New-Object Security.AccessControl.DirectorySecurity
+    $security.SetSecurityDescriptorSddlForm(
+        "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;OW)")
+    return $security
+}
+
+function Test-AdminOnlySecurity([object]$security) {
+    $sid = [Security.Principal.SecurityIdentifier]
+    if ($security.GetOwner($sid).Value -ne "S-1-5-32-544" -or
+        -not $security.AreAccessRulesProtected) {
+        return $false
+    }
+    $others = @($security.GetAccessRules($true, $true, $sid) | Where-Object {
+        $_.IdentityReference.Value -notin
+            @("S-1-5-18", "S-1-5-32-544", "S-1-3-4")
+    })
+    return $others.Count -eq 0
+}
+
+<#
+    The permissions are part of creating the folder, so there is no moment in
+    which another program could open it. They are read back afterwards because
+    creating a folder that already exists changes nothing and is no error.
+#>
+function New-AdminOnlyFolder([string]$path) {
+    $security = Get-AdminOnlySecurity
+    if ($PSVersionTable.PSEdition -eq "Core") {
+        [IO.FileSystemAclExtensions]::Create(
+            [IO.DirectoryInfo]::new($path), $security)
+    }
+    else {
+        [IO.Directory]::CreateDirectory($path, $security) | Out-Null
+    }
+
+    if (-not (Test-AdminOnlySecurity (Get-Acl -LiteralPath $path))) {
+        throw "Setup could not create a protected folder for its downloads ($path)."
+    }
+}
+
+<#
+    Opens a file, checks its SHA-256 and returns it still open. While it is
+    open nobody can write, replace or rename it, so what was checked is what
+    runs. The caller closes it.
+#>
+function Open-VerifiedFile([string]$path, [string]$sha256) {
+    $file = [IO.File]::Open($path, "Open", "Read", "Read")
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try {
+        $actual = [BitConverter]::ToString(
+            $hasher.ComputeHash($file)).Replace("-", "")
+        if (-not $sha256 -or $actual -ne $sha256) {
+            throw "'$path' was changed after it was installed. Nothing was run from it."
+        }
+        return $file
+    }
+    catch {
+        $file.Dispose()
+        throw
+    }
+    finally { $hasher.Dispose() }
 }
 
 function ConvertTo-VersionFromObject([object]$value) {
@@ -242,8 +341,11 @@ function Test-UsbipAttachedSinceBoot {
 
         $hubs = @()
         foreach ($controller in $controllers) {
+            # Stop, here and below: a property that cannot be read must end in
+            # "unknown". One that a device does not have is no error, it comes
+            # back without data.
             $children = Get-PnpDeviceProperty -InstanceId $controller.InstanceId `
-                -KeyName DEVPKEY_Device_Children -ErrorAction SilentlyContinue
+                -KeyName DEVPKEY_Device_Children -ErrorAction Stop
             if ($children -and $children.Data) { $hubs += @($children.Data) }
         }
         if ($hubs.Count -eq 0) {
@@ -254,6 +356,7 @@ function Test-UsbipAttachedSinceBoot {
             return "unknown"
         }
 
+        $answer = "no"
         $candidates = @($allDevices | Where-Object {
             $_.InstanceId -like 'USB\*' -and
             $_.InstanceId -notlike 'USB\ROOT_HUB*' -and
@@ -262,18 +365,20 @@ function Test-UsbipAttachedSinceBoot {
         foreach ($device in $candidates) {
             $arrival = (Get-PnpDeviceProperty -InstanceId $device.InstanceId `
                 -KeyName DEVPKEY_Device_LastArrivalDate `
-                -ErrorAction SilentlyContinue).Data
+                -ErrorAction Stop).Data
             if (-not $arrival -or $arrival -le $sessionStart) { continue }
 
             $parents = @((Get-PnpDeviceProperty -InstanceId $device.InstanceId `
                 -KeyName DEVPKEY_Device_Parent, DEVPKEY_Device_LastKnownParent `
-                -ErrorAction SilentlyContinue).Data)
+                -ErrorAction Stop).Data | Where-Object { $_ })
             if ($parents | Where-Object { $hubs -contains $_ }) {
                 return "yes"
             }
+            # It arrived in this session and nothing says where.
+            if ($parents.Count -eq 0) { $answer = "unknown" }
         }
 
-        return "no"
+        return $answer
     }
     catch {
         Write-SetupLog (
@@ -560,6 +665,84 @@ function Install-ViiperAtomically([string]$candidatePath,
     }
 }
 
+<#
+    Fetches, verifies and installs the pinned backend.
+#>
+function Install-PinnedViiper([hashtable]$pins, [string]$viiperPath,
+        [string]$providedArchive) {
+    $archivePath = Join-Path $script:TempDir $pins['viiper.filename']
+    Get-VerifiedPinnedFile "viiper" $pins $archivePath $providedArchive
+    $extractionDir = Join-Path $script:TempDir "viiper-extracted"
+    $payload = Expand-AndVerifyViiperPayload $pins $archivePath $extractionDir
+    Install-ViiperAtomically $payload.ExecutablePath $payload.LicensesPath `
+        $viiperPath
+    if (-not $script:ViiperLeftInPlace) {
+        # Only when something was actually placed. On a re-run that found the
+        # verified payload already installed, saying "installed" would be false.
+        Write-SetupLog (
+            "VIIPER and its licenses.txt were installed to $script:InstallDir") Green
+    }
+}
+
+function Restore-PreviousViiper([string]$viiperPath) {
+    if (-not (Stop-ViiperProcess "restoring the previous backend")) {
+        throw "The new VIIPER did not start and could not be stopped, so the previous one could not be restored."
+    }
+
+    $licensesPath = Join-Path (Split-Path -Parent $viiperPath) "licenses.txt"
+    foreach ($path in @($viiperPath, $licensesPath)) {
+        if (Test-Path -LiteralPath "$path.previous") {
+            Copy-Item -LiteralPath "$path.previous" -Destination $path -Force
+        }
+    }
+}
+
+<#
+    -BackendOnly. The application decides whether there is something to replace.
+    Sets the exit code: 0 when the backend is up to date, 5
+    (ViiperInstallerPolicy.ScriptExitBackendNotUpdated) when it is not and the
+    installed one is in place.
+#>
+function Update-InstalledViiper([string]$viiperPath, [bool]$nobodyAsked,
+        [string]$providedArchive) {
+    Write-Step "Checking the installed VIIPER backend"
+    $policyArgs = @("backend-decision", "--path", $viiperPath)
+    if ($nobodyAsked) { $policyArgs += "--unattended" }
+    $decision = Invoke-InstallerPolicy $policyArgs
+    $action = $decision.Data['action']
+    Write-SetupLog $decision.Data['summary']
+
+    $script:ExitCode = 5
+    if ($action -in @("NotInstalled", "Current")) {
+        $script:ExitCode = 0
+        return
+    }
+    if ($action -ne "Update") { return }
+
+    $pins = (Invoke-InstallerPolicy @("pins")).Data
+    Write-Step "Updating VIIPER"
+    Install-PinnedViiper $pins $viiperPath $providedArchive
+
+    Write-Step "Verification"
+    $started = $false
+    try { $started = Start-AndVerifyViiper $viiperPath $pins }
+    catch { Write-SetupLog "Starting it failed: $($_.Exception.Message)" Yellow }
+    if ($started) {
+        # Thrum never stops a backend that it did not start, so this one would
+        # stay until Windows restarts. Thrum starts its own when it needs one.
+        [void](Stop-ViiperProcess "handing over to Thrum")
+        $script:ExitCode = 0
+        Write-SetupLog "The VIIPER backend is up to date." Green
+        return
+    }
+
+    $script:ExitCode = 1
+    Restore-PreviousViiper $viiperPath
+    $script:ExitCode = 5
+    Write-SetupLog (
+        "The new VIIPER did not start, so the previous one was restored.") Yellow
+}
+
 function Get-RunningViiperProcess {
     try {
         Get-CimInstance Win32_Process -Filter "Name='viiper.exe'" -ErrorAction SilentlyContinue
@@ -689,8 +872,14 @@ function Start-AndVerifyViiper([string]$viiperPath, [hashtable]$pins) {
         Set-Item -Path ("Env:" + $environmentName) -Value $environmentValue
     }
 
-    Start-Process -FilePath $viiperPath -ArgumentList $serverArgs `
-        -WindowStyle Hidden | Out-Null
+    # The installed backend lies in a folder the user can write to, and this
+    # start is as administrator.
+    $verified = Open-VerifiedFile $viiperPath $pins['viiper.payload.sha256']
+    try {
+        Start-Process -FilePath $viiperPath -ArgumentList $serverArgs `
+            -WindowStyle Hidden | Out-Null
+    }
+    finally { $verified.Dispose() }
     for ($attempt = 0; $attempt -lt 10; $attempt++) {
         Start-Sleep -Milliseconds 500
         if (Test-ViiperApi) { return $true }
@@ -699,18 +888,35 @@ function Start-AndVerifyViiper([string]$viiperPath, [hashtable]$pins) {
 }
 
 try {
-    if (-not (Test-Administrator)) {
+    $elevated = Test-Administrator
+    if (-not $elevated -and -not $BackendOnly) {
         throw "Administrator permission is required. Launch setup from Thrum so Windows can request it automatically."
     }
 
     New-Item -ItemType Directory -Path $script:InstallDir -Force | Out-Null
-    New-Item -ItemType Directory -Path $script:TempDir -Force | Out-Null
+    if ($elevated) {
+        New-AdminOnlyFolder $script:TempDir
+    }
+    else {
+        # Nothing here runs with more rights than the user's other programs
+        # have, so there is nothing to protect the folder from.
+        $script:TempDir = Join-Path ([IO.Path]::GetTempPath()) (
+            Split-Path -Leaf $script:TempDir)
+        New-Item -ItemType Directory -Path $script:TempDir | Out-Null
+    }
     Write-SetupLog ""
     Write-SetupLog "Thrum VIIPER virtual controller setup" Green
-    Write-SetupLog "Installing or repairing VIIPER and usbip-win2."
+    if ($BackendOnly) { Write-SetupLog "Updating the VIIPER backend only." }
+    else { Write-SetupLog "Installing or repairing VIIPER and usbip-win2." }
 
     $script:AppExecutable = Resolve-AppExecutable $AppExecutable
     Write-SetupLog "Verification helper: $script:AppExecutable"
+
+    if ($BackendOnly) {
+        Update-InstalledViiper (Join-Path $script:InstallDir "viiper.exe") `
+            $Unattended $ViiperBackendFile
+    }
+    else {
 
     Write-Step "Pinned packages"
     $pins = (Invoke-InstallerPolicy @("pins")).Data
@@ -825,18 +1031,7 @@ try {
 
     Write-Step "Installing VIIPER"
     $viiperPath = Join-Path $script:InstallDir "viiper.exe"
-    $archivePath = Join-Path $script:TempDir $pins['viiper.filename']
-    Get-VerifiedPinnedFile "viiper" $pins $archivePath $ViiperBackendFile
-    $extractionDir = Join-Path $script:TempDir "viiper-extracted"
-    $payload = Expand-AndVerifyViiperPayload $pins $archivePath $extractionDir
-    Install-ViiperAtomically $payload.ExecutablePath $payload.LicensesPath `
-        $viiperPath
-    if (-not $script:ViiperLeftInPlace) {
-        # Only when something was actually placed. On a re-run that found the
-        # verified payload already installed, saying "installed" would be false.
-        Write-SetupLog (
-            "VIIPER and its licenses.txt were installed to $script:InstallDir") Green
-    }
+    Install-PinnedViiper $pins $viiperPath $ViiperBackendFile
 
     Write-Step "Startup behaviour"
     # No autostart entry is created here, by either mechanism. Thrum starts the
@@ -903,9 +1098,14 @@ try {
     }
 
     } # end: not RestartBeforeUpgrade
+    } # end: not BackendOnly
 }
 catch {
-    $script:ExitCode = 1
+    # A backend-only run that stopped early has replaced nothing, or has put the
+    # previous files back. 1 stays 1: there restoring them failed.
+    if (-not $BackendOnly -or $script:ExitCode -ne 1) {
+        $script:ExitCode = if ($BackendOnly) { 5 } else { 1 }
+    }
     Write-Host ""
     Write-SetupLog "Setup could not finish: $($_.Exception.Message)" Red
     Write-SetupLog "Details were saved to $script:LogPath" Yellow

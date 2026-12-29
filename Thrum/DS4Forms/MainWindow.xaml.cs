@@ -86,9 +86,13 @@ namespace DS4WinWPF.DS4Forms
         private int profileEditorReturnTabIndex = -1;
         private bool profileEditorNavigationChanging;
         private readonly HashSet<int> overviewDirtyControllerIndices = new();
+        private readonly QuickSaveFailures overviewSaveFailures = new();
+        private int profileEditorPageIndex = 1;
         private DispatcherTimer overviewProfileSaveTimer;
         private DispatcherTimer overviewStatusRefreshTimer;
         private NativePs5SetupViewModel nativePs5SetupVM;
+        private readonly ViiperBackendUpdateNoticeViewModel backendUpdateNotice =
+            new ViiperBackendUpdateNoticeViewModel();
         private int nativePs5RefreshRunning;
         private bool preserveSize = true;
         private Size oldSize;
@@ -147,8 +151,10 @@ namespace DS4WinWPF.DS4Forms
             nativePs5SetupVM = new NativePs5SetupViewModel(
                 settingsWrapVM.ViiperDriverStatus);
             nativePs5Sheet.DataContext = nativePs5SetupVM;
+            backendUpdateBanner.DataContext = backendUpdateNotice;
             mainWinVM.NativePs5.PropertyChanged += NativePs5_PropertyChanged;
             ViiperSetupManager.InstallerFinished += ViiperSetupManager_InstallerFinished;
+            ViiperSetupManager.ConfirmRestart = CloseEditorBeforeRestart;
             RefreshViiperStatusText();
             logvm = new LogViewModel(App.rootHub);
             //logListView.ItemsSource = logvm.LogItems;
@@ -358,13 +364,17 @@ namespace DS4WinWPF.DS4Forms
         private void TrayIconVM_ProfileSelected(TrayIconViewModel sender,
             ControllerHolder item, string profile)
         {
-            int idx = item.Index;
-            CompositeDeviceModel devitem = conLvViewModel.ControllerDict[idx];
-            if (devitem != null)
-            {
-                devitem.ChangeSelectedProfile(profile);
-            }
+            FindController(item.Index)?.SwitchProfile(profile);
         }
+
+        /// <summary>
+        /// The controller in a slot, or null. Several places used the slot number
+        /// as a position in the controller list, which is another controller as
+        /// soon as a lower slot is empty.
+        /// </summary>
+        private CompositeDeviceModel FindController(int slot) =>
+            conLvViewModel.SnapshotControllers()
+                .FirstOrDefault(controller => controller.DevIndex == slot);
 
         private void ShowNotification(object sender, DS4Windows.DebugEventArgs e)
         {
@@ -374,21 +384,27 @@ namespace DS4WinWPF.DS4Forms
                 if (!IsActive && (Global.Notifications == 2 ||
                     (Global.Notifications == 1 && e.Warning)))
                 {
-                    if (notifyIcon.IsCreated)
-                    {
-                        try
-                        {
-                            notifyIcon.ShowNotification(TrayIconViewModel.ballonTitle,
-                            e.Data, !e.Warning ? H.NotifyIcon.Core.NotificationIcon.Info :
-                            H.NotifyIcon.Core.NotificationIcon.Warning);
-                        }
-                        catch (System.InvalidOperationException)
-                        {
-                            // Ignore
-                        }
-                    }
+                    ShowTrayNotification(e.Data, !e.Warning ? H.NotifyIcon.Core.NotificationIcon.Info :
+                        H.NotifyIcon.Core.NotificationIcon.Warning);
                 }
             }));
+        }
+
+        // The tray icon can be missing, for example while Explorer restarts. An
+        // exception here would end the app.
+        private void ShowTrayNotification(string message, H.NotifyIcon.Core.NotificationIcon icon)
+        {
+            if (notifyIcon.IsCreated)
+            {
+                try
+                {
+                    notifyIcon.ShowNotification(TrayIconViewModel.ballonTitle, message, icon);
+                }
+                catch (System.InvalidOperationException)
+                {
+                    // Ignore
+                }
+            }
         }
 
         private void SetupEvents()
@@ -687,7 +703,7 @@ Suspend support not enabled.", true);
                         //int ind = i;
                         Dispatcher.BeginInvoke((Action)(() =>
                         {
-                            item.SelectedIndex = ComputeSwipeProfileIndex(item, forward: false);
+                            SwipeToProfile(item, forward: false);
                         }));
                     }
                     else if (slide == "right")
@@ -695,7 +711,7 @@ Suspend support not enabled.", true);
                         //int ind = i;
                         Dispatcher.BeginInvoke((Action)(() =>
                         {
-                            item.SelectedIndex = ComputeSwipeProfileIndex(item, forward: true);
+                            SwipeToProfile(item, forward: true);
                         }));
                     }
 
@@ -709,6 +725,15 @@ Suspend support not enabled.", true);
                         }));
                     }
                 }
+            }
+        }
+
+        private void SwipeToProfile(CompositeDeviceModel item, bool forward)
+        {
+            int index = ComputeSwipeProfileIndex(item, forward);
+            if (index >= 0 && index < item.ProfileListCol.Count)
+            {
+                item.SwitchProfile(item.ProfileListCol[index].Name);
             }
         }
 
@@ -813,8 +838,7 @@ Suspend support not enabled.", true);
         {
             if (!IsActive && (Global.Notifications == 2))
             {
-                notifyIcon.ShowNotification(TrayIconViewModel.ballonTitle,
-                    message, H.NotifyIcon.Core.NotificationIcon.Info);
+                ShowTrayNotification(message, H.NotifyIcon.Core.NotificationIcon.Info);
             }
         }
 
@@ -843,7 +867,29 @@ Suspend support not enabled.", true);
         private void TrayIconVM_RequestShutdown(object sender, EventArgs e)
         {
             contextclose = true;
+            ShowWindowForUnsavedChanges();
             this.Close();
+        }
+
+        /// <summary>
+        /// Closing asks about unsaved changes. A window cannot be shown while it
+        /// is closing, so it comes back first.
+        /// </summary>
+        private void ShowWindowForUnsavedChanges()
+        {
+            if (editor?.HasUnsavedChanges == true &&
+                (!IsVisible || WindowState == WindowState.Minimized))
+            {
+                TrayIconVM_RequestOpen(this, EventArgs.Empty);
+                Activate();
+            }
+        }
+
+        /// <returns>False when the person chose to stay in the editor.</returns>
+        private bool CloseEditorBeforeRestart()
+        {
+            ShowWindowForUnsavedChanges();
+            return editor == null || editor.TryClose();
         }
 
         private void UpdateLastStatusMessage(object sender, DS4Windows.DebugEventArgs e)
@@ -963,6 +1009,21 @@ Suspend support not enabled.", true);
             item.AddLightContextItems();
             item.Device.SyncChange += DS4Device_SyncChange;
             item.RequestColorPicker += Item_RequestColorPicker;
+            item.ProfileSwitching += Item_ProfileSwitching;
+            item.ProfileSwitched += Item_ProfileSwitched;
+        }
+
+        private void Item_ProfileSwitching(object sender, EventArgs e)
+        {
+            // Quick edits still waiting for the save timer belong to the profile
+            // that is about to be replaced.
+            FinishOverviewQuickSettings((sender as CompositeDeviceModel).DevIndex);
+        }
+
+        private void Item_ProfileSwitched(object sender, EventArgs e)
+        {
+            mainWinVM.RefreshRuntimeState(App.rootHub);
+            trayIconVM.PopulateContextMenu();
         }
 
         private void Item_RequestColorPicker(CompositeDeviceModel sender)
@@ -1204,8 +1265,45 @@ Suspend support not enabled.", true);
             FlushOverviewQuickSettings();
         }
 
+        // Saves the quick edits of a slot that is about to load something else.
+        // Whatever could not be saved is dropped with it: kept waiting, it would
+        // write the next profile's settings later.
+        private void FinishOverviewQuickSettings(int deviceIndex)
+        {
+            FlushOverviewQuickSettings(deviceIndex, false);
+            overviewDirtyControllerIndices.Remove(deviceIndex);
+            overviewSaveFailures.Forget(deviceIndex);
+        }
+
+        // A quick edit that could not be saved stays active on the controller and
+        // waits for the next change, or for the window to close.
+        private bool ReportQuickSettingSave(int deviceIndex, string profileName, bool saved)
+        {
+            if (overviewSaveFailures.Record(deviceIndex, saved))
+            {
+                AppLogger.LogToGui($"Controller {deviceIndex + 1}: your change to \"{profileName}\" " +
+                    "could not be saved. Check that the disk is not full and that another program " +
+                    "is not using the profile, then change the setting again.", true);
+            }
+
+            if (!saved)
+            {
+                overviewDirtyControllerIndices.Add(deviceIndex);
+            }
+
+            return saved;
+        }
+
+        /// <summary>
+        /// Writes quick settings that are still waiting for the save timer. The
+        /// app shutdown calls this before it releases the controllers.
+        /// </summary>
+        internal void SavePendingQuickSettings() =>
+            FlushOverviewQuickSettings(reloadProfile: false);
+
         private void FlushOverviewQuickSettings(int? onlyDeviceIndex = null, bool reloadProfile = true)
         {
+            bool othersWaiting = onlyDeviceIndex.HasValue && overviewProfileSaveTimer.IsEnabled;
             overviewProfileSaveTimer.Stop();
             int[] deviceIndices = onlyDeviceIndex.HasValue
                 ? new[] { onlyDeviceIndex.Value }
@@ -1231,12 +1329,13 @@ Suspend support not enabled.", true);
                     // An auto profile is active: the edit belongs to it, and the
                     // reload must keep it active instead of switching back to the
                     // assigned profile.
-                    Global.SaveProfile(deviceIndex, profileName);
+                    bool tempSaved = Global.SaveProfile(deviceIndex, profileName);
                     Global.CacheExtraProfileInfo(deviceIndex);
-                    if (reloadProfile)
+                    // Reloading after a failed save would bring the old value back.
+                    if (ReportQuickSettingSave(deviceIndex, profileName, tempSaved) && reloadProfile)
                     {
                         DS4Device tempDevice = App.rootHub.DS4Controllers[deviceIndex];
-                        tempDevice?.HaltReportingRunAction(() =>
+                        tempDevice?.RunWithReportingPaused(() =>
                             Global.LoadTempProfile(deviceIndex, profileName, false, App.rootHub));
                     }
 
@@ -1247,21 +1346,21 @@ Suspend support not enabled.", true);
                     .SingleOrDefault(item => item.Name == profileName);
                 if (profile != null)
                 {
-                    profile.SaveProfile(deviceIndex);
-                    if (reloadProfile)
+                    if (ReportQuickSettingSave(deviceIndex, profileName,
+                        profile.SaveProfile(deviceIndex)) && reloadProfile)
                     {
                         profile.FireSaved();
                     }
                 }
                 else
                 {
-                    Global.SaveProfile(deviceIndex, profileName);
-                    if (reloadProfile)
+                    if (ReportQuickSettingSave(deviceIndex, profileName,
+                        Global.SaveProfile(deviceIndex, profileName)) && reloadProfile)
                     {
                         DS4Device device = App.rootHub.DS4Controllers[deviceIndex];
                         if (device != null)
                         {
-                            device.HaltReportingRunAction(() =>
+                            device.RunWithReportingPaused(() =>
                                 Global.LoadProfile(deviceIndex, false, App.rootHub));
                         }
                     }
@@ -1269,7 +1368,9 @@ Suspend support not enabled.", true);
             }
 
             mainWinVM.RefreshSelectedControllerProperties();
-            if (overviewDirtyControllerIndices.Count > 0)
+            // Not for an edit that just failed: that would try again, and fail
+            // again, several times a second.
+            if (othersWaiting && overviewDirtyControllerIndices.Count > 0)
             {
                 overviewProfileSaveTimer.Start();
             }
@@ -1286,6 +1387,12 @@ Suspend support not enabled.", true);
             if (profile != null)
             {
                 ShowProfileEditor(controller.DevIndex, profile);
+            }
+            else
+            {
+                MessageBox.Show(this,
+                    "This controller has no saved profile to edit. Choose a profile for it first.",
+                    ProductInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
 
@@ -1346,11 +1453,7 @@ Suspend support not enabled.", true);
                 return;
             }
 
-            controller.SelectedIndex = e.SelectedIndex;
-            FlushOverviewQuickSettings(controller.DevIndex, false);
-            controller.ChangeSelectedProfile();
-            mainWinVM.RefreshRuntimeState(App.rootHub);
-            trayIconVM.PopulateContextMenu();
+            controller.SwitchProfile(controller.ProfileListCol[e.SelectedIndex].Name);
         }
 
         private void ControllerOverview_ControllerDetailsRequested(object sender, EventArgs e)
@@ -1402,6 +1505,20 @@ Suspend support not enabled.", true);
             NavigateProfileEditor(mainWinVM.ProfileEditorNavigationIndex);
         }
 
+        // Back to Profiles. When the person stays in the editor, the list goes
+        // back to the page that is still showing.
+        private void LeaveProfileEditor()
+        {
+            if (editor == null || editor.TryClose())
+            {
+                return;
+            }
+
+            profileEditorNavigationChanging = true;
+            mainWinVM.ProfileEditorNavigationIndex = profileEditorPageIndex;
+            profileEditorNavigationChanging = false;
+        }
+
         private void NavigateProfileEditor(int navigationIndex)
         {
             if (editor == null)
@@ -1411,7 +1528,9 @@ Suspend support not enabled.", true);
 
             if (navigationIndex == 0)
             {
-                editor.CancelEdit();
+                // Later, because the list is still changing its selection and
+                // leaving can ask a question.
+                Dispatcher.BeginInvoke(new Action(LeaveProfileEditor));
                 return;
             }
 
@@ -1467,6 +1586,7 @@ Suspend support not enabled.", true);
                     return;
             }
 
+            profileEditorPageIndex = navigationIndex;
             mainWinVM.ProfileEditorSectionTitle = title;
             mainWinVM.ProfileEditorSectionDescription = description;
 
@@ -1565,18 +1685,7 @@ Suspend support not enabled.", true);
         {
             ComboBox box = sender as ComboBox;
             int idx = Convert.ToInt32(box.Tag);
-            if (idx > -1 && conLvViewModel.ControllerDict.ContainsKey(idx))
-            {
-                FlushOverviewQuickSettings(idx, false);
-                CompositeDeviceModel item = conLvViewModel.ControllerDict[idx];
-                if (!item.IsSynchronizingRuntimeProfile &&
-                    item.SelectedIndex > -1)
-                {
-                    item.ChangeSelectedProfile();
-                    mainWinVM.RefreshRuntimeState(App.rootHub);
-                    trayIconVM.PopulateContextMenu();
-                }
-            }
+            FindController(idx)?.SwitchToSelectedIndex();
         }
 
         private void CustomColorPick_SelectedColorChanged(object sender, RoutedPropertyChangedEventArgs<Color?> e)
@@ -1599,39 +1708,40 @@ Suspend support not enabled.", true);
         {
             FlushOverviewQuickSettings(reloadProfile: false);
 
-            if (editor != null)
+            // If this method was called directly without sender object then the app closes no matter what: skip every question
+            if (sender == null)
             {
-                editor.Close();
-                e.Cancel = true;
-                return;
-            }
-            else if (contextclose)
-            {
-                return;
-            }
-            else if (Global.CloseMini)
-            {
-                WindowState = WindowState.Minimized;
-                e.Cancel = true;
+                editor?.Close();
                 return;
             }
 
-            // If this method was called directly without sender object then skip the confirmation dialogbox
-            if (sender != null && conLvViewModel.ControllerCol.Count > 0)
+            // A restart after setup is on its way whatever is answered here, so
+            // it does not ask whether to disconnect the controllers.
+            WindowCloseOutcome outcome = UnsavedChangesFlow.CloseWindow(
+                ViiperOutDevice.ShutdownInProgress,
+                () => editor == null || editor.TryClose(),
+                contextclose || PendingApplicationRestart.Current.IsRequested,
+                Global.CloseMini, ConfirmClose);
+            // Exit was answered either way. Left set after a Cancel, the next X
+            // would close Thrum without asking.
+            contextclose = false;
+            if (outcome == WindowCloseOutcome.Minimize)
             {
-                MessageBoxResult result = MessageBox.Show(Properties.Resources.CloseConfirm, Properties.Resources.Confirm,
-                        MessageBoxButton.YesNo, MessageBoxImage.Question);
-                if (result == MessageBoxResult.No)
-                {
-                    e.Cancel = true;
-                    return;
-                }
+                WindowState = WindowState.Minimized;
             }
+
+            e.Cancel = outcome != WindowCloseOutcome.Close;
         }
+
+        private bool ConfirmClose() =>
+            conLvViewModel.ControllerCol.Count == 0 ||
+            MessageBox.Show(Properties.Resources.CloseConfirm, Properties.Resources.Confirm,
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.No;
 
         private void MainDS4Window_Closed(object sender, EventArgs e)
         {
             ViiperSetupManager.InstallerFinished -= ViiperSetupManager_InstallerFinished;
+            ViiperSetupManager.ConfirmRestart = null;
             CancelBoundedHotplugRecovery();
             overviewProfileSaveTimer.Stop();
             overviewStatusRefreshTimer.Stop();
@@ -1776,7 +1886,7 @@ Suspend support not enabled.", true);
                                         byte.TryParse(strData[3], out byte green);
                                         byte.TryParse(strData[4], out byte blue);
 
-                                        conLvViewModel.ControllerCol[tdevice].UpdateCustomLightColor(Color.FromRgb(red, green, blue));
+                                        FindController(tdevice)?.UpdateCustomLightColor(Color.FromRgb(red, green, blue));
                                     }
 
                                 }
@@ -1788,42 +1898,44 @@ Suspend support not enabled.", true);
                                     if (tdevice >= 0 && tdevice < ControlService.MAX_DS4_CONTROLLER_COUNT &&
                                             File.Exists(Global.appdatapath + "\\Profiles\\" + strData[2] + ".xml"))
                                     {
+                                        CompositeDeviceModel controller = FindController(tdevice);
                                         if (strData[0] == "loadprofile")
                                         {
-                                            int idx = profileListHolder.ProfileListCol.Select((item, index) => new { item, index }).
-                                                    Where(x => x.item.Name == strData[2]).Select(x => x.index).DefaultIfEmpty(-1).First();
-
-                                            if (idx >= 0 && tdevice < conLvViewModel.ControllerCol.Count)
+                                            if (controller != null)
                                             {
-                                                conLvViewModel.ControllerCol[tdevice].ChangeSelectedProfile(strData[2]);
+                                                // Logs the switch itself
+                                                controller.SwitchProfile(strData[2]);
                                             }
                                             else
                                             {
-                                                // Preset profile name for later loading
-                                                Global.ProfilePath[tdevice] = strData[2];
+                                                // Preset profile name for later loading. A connecting
+                                                // controller starts from OlderProfilePath, so the name
+                                                // set only in ProfilePath was never used.
+                                                Global.ProfilePath[tdevice] =
+                                                    Global.OlderProfilePath[tdevice] = strData[2];
                                                 //Global.LoadProfile(tdevice, true, Program.rootHub);
                                             }
                                         }
-                                        else
+                                        else if (controller != null)
                                         {
-                                            Task.Run(() =>
-                                            {
-                                                DS4Device device = conLvViewModel.ControllerCol[tdevice].Device;
-                                                if (device != null)
+                                            DS4Device device = controller.Device;
+                                            bool loaded = false;
+                                            bool allowed = Task.Run(() =>
+                                                ProfileEditSession.RunUnlessEditing(tdevice, () =>
+                                                device.RunWithReportingPaused(() =>
                                                 {
-                                                    device.HaltReportingRunAction(() =>
-                                                    {
-                                                        Global.LoadTempProfile(tdevice, strData[2], true, Program.rootHub);
-                                                    });
-                                                }
-                                            }).Wait();
-                                        }
+                                                    loaded = Global.LoadTempProfile(tdevice, strData[2], true, Program.rootHub);
+                                                }))).Result;
 
-                                        DS4Device device = conLvViewModel.ControllerCol[tdevice].Device;
-                                        if (device != null)
-                                        {
-                                            string prolog = string.Format(Properties.Resources.UsingProfile, (tdevice + 1).ToString(), strData[2], $"{device.Battery}");
-                                            Program.rootHub.LogDebug(prolog);
+                                            // A profile that could not be read is in
+                                            // the log already.
+                                            if (loaded || !allowed)
+                                            {
+                                                string prolog = loaded ?
+                                                    string.Format(Properties.Resources.UsingProfile, (tdevice + 1).ToString(), strData[2], $"{device.Battery}") :
+                                                    $"Controller {tdevice + 1} kept the profile that is open in the editor. Close the editor before switching profiles.";
+                                                Program.rootHub.LogDebug(prolog);
+                                            }
                                         }
                                     }
                                 }
@@ -2142,8 +2254,8 @@ Suspend support not enabled.", true);
         {
             Control temp = sender as Control;
             int idx = Convert.ToInt32(temp.Tag);
-            controllerLV.SelectedIndex = idx;
-            CompositeDeviceModel item = conLvViewModel.CurrentItem;
+            CompositeDeviceModel item = FindController(idx);
+            controllerLV.SelectedItem = item;
 
             if (item != null && item.SelectedIndex != -1)
             {
@@ -2156,7 +2268,7 @@ Suspend support not enabled.", true);
         {
             Control temp = sender as Control;
             int idx = Convert.ToInt32(temp.Tag);
-            controllerLV.SelectedIndex = idx;
+            controllerLV.SelectedItem = FindController(idx);
             ShowProfileEditor(idx, null);
             //controllerLV.Focus();
         }
@@ -2335,6 +2447,7 @@ Suspend support not enabled.", true);
             nativePs5Scrim.Visibility = Visibility.Visible;
             nativePs5Sheet.Visibility = Visibility.Visible;
             mainTabCon.IsEnabled = false;
+            backendUpdateBanner.IsEnabled = false;
             shellFooterPanel.IsEnabled = false;
 
             // 160 ms slide from the right edge, ease-out; the only motion
@@ -2365,6 +2478,7 @@ Suspend support not enabled.", true);
             nativePs5Sheet.Visibility = Visibility.Collapsed;
             nativePs5Scrim.Visibility = Visibility.Collapsed;
             mainTabCon.IsEnabled = true;
+            backendUpdateBanner.IsEnabled = true;
             shellFooterPanel.IsEnabled = true;
             mainWinVM.RefreshNativePs5();
             controllerOverviewControl.FocusNativePs5Switch();
@@ -2397,6 +2511,7 @@ Suspend support not enabled.", true);
         private void ViiperSetupManager_InstallerFinished(object sender,
             ViiperInstallerFinishedEventArgs e)
         {
+            backendUpdateNotice.IsBusy = false;
             nativePs5SetupVM.SetInstalling(false);
             nativePs5SetupVM.SetInstallMessage(e.Message);
             // The manager refreshed the readiness cache before raising this.
@@ -2404,6 +2519,8 @@ Suspend support not enabled.", true);
             settingsWrapVM?.ViiperDriverStatus.Apply(readiness);
             mainWinVM.ApplyNativePs5Prerequisites(readiness, e.Status?.Ready == true);
             RefreshNativePs5SheetInputs();
+            // The rest of the VIIPER section in Settings.
+            RefreshViiperStatusText();
         }
 
         private void NativePs5Sheet_RecheckRequested(object sender, EventArgs e)
@@ -2556,6 +2673,16 @@ Suspend support not enabled.", true);
             App.rootHub.ChangeOSCListenerStatus(status);
         }
 
+        private void OscServerNetworkCk_Click(object sender, RoutedEventArgs e)
+        {
+            // Only a new socket listens on the other addresses.
+            if (App.rootHub.oscListener != null)
+            {
+                App.rootHub.ChangeOSCListenerStatus(false);
+                App.rootHub.ChangeOSCListenerStatus(true);
+            }
+        }
+
         private void UseOscSenderCk_Click(object sender, RoutedEventArgs e)
         {
             bool status = useOscSenderCk.IsChecked == true;
@@ -2681,6 +2808,23 @@ Suspend support not enabled.", true);
             ViiperSetupManager.LaunchInstaller(ViiperSetupManager.GetStatus(), this);
         }
 
+        private void BackendUpdateBtn_Click(object sender, RoutedEventArgs e)
+        {
+            bool launched = ViiperSetupManager.TryLaunchInstaller(
+                ViiperSetupManager.GetStatus(), this, out string message,
+                out MessageBoxImage image, backendUpdateNotice.BackendOnly);
+            // Until ViiperSetupManager_InstallerFinished.
+            backendUpdateNotice.IsBusy = launched;
+            if (message != null)
+            {
+                MessageBox.Show(this, message, "VIIPER setup",
+                    MessageBoxButton.OK, image);
+            }
+        }
+
+        private void BackendUpdateLaterBtn_Click(object sender, RoutedEventArgs e) =>
+            backendUpdateNotice.Dismiss();
+
         private void ViiperRefreshBtn_Click(object sender, RoutedEventArgs e)
         {
             RefreshViiperStatusText(recheckDriver: true);
@@ -2737,9 +2881,17 @@ Suspend support not enabled.", true);
                 // status line describe the same probe.
                 ViiperUnownedBackendReport backendReport =
                     ViiperSetupManager.AssessUnownedBackend(status.ServerRunning);
+                ViiperInstallerDecision<ViiperBackendUpdateAction> backendUpdate =
+                    ViiperBackendUpdate.Inspect(status.ViiperPath, unattended: false);
 
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
+                    if (backendUpdateNotice.Apply(backendUpdate))
+                    {
+                        AppLogger.LogToGui(backendUpdateNotice.Headline + ". " +
+                            backendUpdateNotice.Text, false);
+                    }
+
                     ApplyViiperStatusText(status);
                     ApplyViiperAutostart(autostart);
                     if (driverStatus != null)
@@ -2923,7 +3075,8 @@ Suspend support not enabled.", true);
                 return;
             }
 
-            viiperStatusText.Text = $"{status.DisplayText}. {status.ComponentSummary}.";
+            viiperStatusText.Text = $"{status.DisplayText}. {status.ComponentSummary}." +
+                backendUpdateNotice.StatusSuffix;
         }
 
         /// <summary>
@@ -3178,7 +3331,7 @@ Suspend support not enabled.", true);
                             if (device != null && !Global.useTempProfile[deviceIndex] &&
                                 string.Equals(Global.ProfilePath[deviceIndex], basename, StringComparison.OrdinalIgnoreCase))
                             {
-                                device.HaltReportingRunAction(() =>
+                                device.RunWithReportingPaused(() =>
                                     Global.LoadProfile(deviceIndex, false, App.rootHub));
                             }
                         }
@@ -3273,8 +3426,12 @@ Suspend support not enabled.", true);
                     Properties.Resources.DeleteProfile,
                     MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
                 {
-                    entity.DeleteFile();
-                    profileListHolder.ProfileListCol.Remove(entity);
+                    if (!profileListHolder.DeleteProfile(entity))
+                    {
+                        MessageBox.Show(this,
+                            $"The profile \"{filename}\" could not be deleted. Another program may be using its file. Close that program and try again.",
+                            Properties.Resources.DeleteProfile, MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
                 }
             }
         }
@@ -3308,17 +3465,21 @@ Suspend support not enabled.", true);
         {
             if (WindowState != WindowState.Minimized && preserveSize && !IsInitialShow)
             {
-                var result = WindowPlacementHelper.GetPlacement(this);
-                Global.FormWidth = result.Right - result.Left;
-                Global.FormHeight = result.Bottom - result.Top;
+                if (WindowPlacementHelper.TryGetPlacement(this, out var result))
+                {
+                    Global.FormWidth = result.Right - result.Left;
+                    Global.FormHeight = result.Bottom - result.Top;
+                }
             }
         }
 
         private void MainDS4Window_LocationChanged(object sender, EventArgs e)
         {
-            var result = WindowPlacementHelper.GetPlacement(this);
-            Global.FormLocationX = result.Left;
-            Global.FormLocationY = result.Top;
+            if (WindowPlacementHelper.TryGetPlacement(this, out var result))
+            {
+                Global.FormLocationX = result.Left;
+                Global.FormLocationY = result.Top;
+            }
         }
 
         private void SwipeTouchCk_Click(object sender, RoutedEventArgs e)
@@ -3354,6 +3515,7 @@ Suspend support not enabled.", true);
             }
 
             editor = null;
+            ProfileEditSession.End();
             mainWinVM.ProfileEditorMode = false;
             mainWinVM.EditingProfileName = "Profile";
             mainWinVM.SetEditingControllerContext(null);
@@ -3399,6 +3561,11 @@ Suspend support not enabled.", true);
                 : null;
 
             profileEditorLoading = true;
+            // The editor reloads the slot from disk, which would lose quick edits
+            // still waiting for the save timer.
+            FlushOverviewQuickSettings(reloadProfile: false);
+            FinishOverviewQuickSettings(device);
+            ProfileEditSession.Begin(device);
             profileEditorReturnTabIndex = mainTabCon.SelectedIndex;
             profilesBrowserPanel.Visibility = Visibility.Collapsed;
             profOptsToolbar.Visibility = Visibility.Collapsed;
@@ -3448,21 +3615,31 @@ Suspend support not enabled.", true);
                     // mapped with reset bindings for the length of the load.
                     DS4Device editedPad = device < ControlService.CURRENT_DS4_CONTROLLER_LIMIT ?
                         App.rootHub.DS4Controllers[device] : null;
-                    await Task.Run(() =>
+                    bool loaded = Global.ProfileFileExists(entity.Name) && await Task.Run(() =>
                     {
+                        ProfileEditSession.WaitForRunningLoad(device);
                         bool ran = false;
+                        bool result = false;
                         editedPad?.HaltReportingRunAction(() =>
                         {
                             ran = true;
-                            Global.LoadProfile(device, false, App.rootHub, false);
+                            result = Global.LoadProfile(device, false, App.rootHub, false);
                         });
 
-                        if (!ran)
-                        {
-                            Global.LoadProfile(device, false, App.rootHub, false);
-                        }
+                        return ran ? result : Global.LoadProfile(device, false, App.rootHub, false);
                     });
+                    if (!loaded)
+                    {
+                        // The editor would show other settings under this name,
+                        // and saving them is refused.
+                        throw new IOException($"The file of the profile \"{entity.Name}\" is missing, damaged, or in use by another program.");
+                    }
+
                     profileAlreadyLoaded = true;
+                }
+                else
+                {
+                    await Task.Run(() => ProfileEditSession.WaitForRunningLoad(device));
                 }
                 LogOpenPhase("profile loaded");
 
@@ -3472,6 +3649,8 @@ Suspend support not enabled.", true);
                 editor.Closed += ProfileEditor_Closed;
                 editor.ProfileNameChanged += Editor_ProfileNameChanged;
                 editor.NavigationRequested += NavigateProfileEditor;
+                editor.ShowAutoProfilesPaused(ProfileEditSession.IsEditingController &&
+                    autoProfileHolder.AutoProfileColl.Count > 0);
                 editor.Reload(device, entity, profileAlreadyLoaded);
                 LogOpenPhase("editor bindings refreshed");
 
@@ -3500,9 +3679,18 @@ Suspend support not enabled.", true);
                 {
                     Width = oldSize.Width;
                     Height = oldSize.Height;
+                    preserveSize = true;
+                }
+
+                if (editor != null)
+                {
+                    profDockPanel.Children.Remove(editor);
                 }
 
                 editor = null;
+                ProfileEditSession.End();
+                MessageBox.Show(this, "Thrum could not open this profile.\n\n" + ex.Message,
+                    ProductInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {
@@ -3521,11 +3709,7 @@ Suspend support not enabled.", true);
         private void Editor_CreatedProfile(ProfileEditor sender, string profile)
         {
             profileListHolder.AddProfileSort(profile);
-            int devnum = sender.DeviceNum;
-            if (devnum >= 0 && devnum+1 <= conLvViewModel.ControllerCol.Count)
-            {
-                conLvViewModel.ControllerCol[devnum].ChangeSelectedProfile(profile);
-            }
+            FindController(sender.DeviceNum)?.SwitchProfile(profile, fromEditor: true);
         }
 
         private void NotifyIcon_TrayMouseDoubleClick(object sender, RoutedEventArgs e)
@@ -3630,17 +3814,33 @@ Suspend support not enabled.", true);
                     "Profiles", $"{entity.Name}.xml");
 
                 // Disallow renaming Default profile
-                if (entity.Name != "Default" &&
-                    File.Exists(filename))
+                if (entity.Name == "Default")
+                {
+                    MessageBox.Show(this,
+                        "The Default profile cannot be renamed. Duplicate it to get a copy with another name.",
+                        ProductInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                else if (!File.Exists(filename))
+                {
+                    MessageBox.Show(this,
+                        $"The file of the profile \"{entity.Name}\" is missing, so it cannot be renamed.",
+                        ProductInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                else
                 {
                     RenameProfileWindow renameWin = new RenameProfileWindow();
                     renameWin.ChangeProfileName(entity.Name);
                     bool? result = renameWin.ShowDialog();
                     if (result.HasValue && result.Value)
                     {
-                        entity.RenameProfile(renameWin.RenameProfileVM.ProfileName);
+                        string problem = entity.RenameProfile(renameWin.RenameProfileVM.ProfileName);
                         profilesCollectionView?.Refresh();
                         trayIconVM.PopulateContextMenu();
+                        if (problem != null)
+                        {
+                            MessageBox.Show(this, problem, ProductInfo.ProductName,
+                                MessageBoxButton.OK, MessageBoxImage.Warning);
+                        }
                     }
                 }
             }

@@ -1080,13 +1080,13 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public GyroMouseStickInfo.OutputStick GyroMouseStickOutputStick
         {
             get; set;
-        }
+        } = GyroMouseStickInfo.DEFAULT_OUTPUT_STICK;
 
         [XmlElement("GyroMouseStickOutputStickAxes")]
         public GyroMouseStickInfo.OutputStickAxes GyroMouseStickOutputStickAxes
         {
             get; set;
-        }
+        } = GyroMouseStickInfo.DEFAULT_OUTPUT_STICK_AXES;
 
         private double _gyroMouseStickAntiDeadX = GyroMouseStickInfo.DEFAULT_ANTI_DEAD;
         [XmlElement("GyroMouseStickAntiDeadX")]
@@ -1182,7 +1182,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string LSOutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         [XmlElement("RSOutputCurveMode")]
         public string RSOutputCurveMode
@@ -1194,7 +1194,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string RSOutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         private bool _lsSquareStick;
         [XmlElement("LSSquareStick")]
@@ -1316,7 +1316,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string L2OutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         [XmlElement("L2TwoStageMode")]
         public TwoStageTriggerMode L2TwoStageMode
@@ -1392,7 +1392,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string R2OutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         [XmlElement("SXOutputCurveMode")]
         public string SXOutputCurveMode
@@ -1405,7 +1405,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string SXOutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         [XmlElement("SZOutputCurveMode")]
         public string SZOutputCurveMode
@@ -1417,7 +1417,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public string SZOutputCurveCustom
         {
             get; set;
-        }
+        } = string.Empty;
 
         private bool _trackballMode = BackingStore.DEFAULT_TRACKBALL_MODE;
         [XmlElement("TrackballMode")]
@@ -1435,15 +1435,17 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _trackballFriction = value;
         }
 
-        private double _touchRelMouseRotation;
+        // Degrees in the file, radians in memory. The getter used to hand out
+        // the radians, so every save shrank the angle to almost nothing.
+        private double _touchRelMouseRotationRad;
         [XmlElement("TouchRelMouseRotation")]
         public double TouchRelMouseRotation
         {
-            get => _touchRelMouseRotation;
+            get => Math.Round(_touchRelMouseRotationRad * 180.0 / Math.PI, 6);
             set
             {
                 double temp = Math.Clamp(value, -180.0, 180.0);
-                _touchRelMouseRotation = temp * Math.PI / 180.0;
+                _touchRelMouseRotationRad = temp * Math.PI / 180.0;
             }
         }
 
@@ -1581,9 +1583,10 @@ namespace DS4WinWPF.DS4Control.DTOXml
             SATriggers = BackingStore.DEFAULT_SA_TRIGGERS;
             SASteeringWheelSmoothingOptions = new SASteeringWheelSmoothingOptions();
             GyroControlsSettings = new GyroControlsSettings();
-            GyroMouseStickSmoothingSettings = new GyroMouseStickSmoothingSettings();
+            // The two gyro smoothing groups are not created here. A file
+            // without the group keeps the reset values (no smoothing method);
+            // a group without a method means one-euro.
             GyroSwipeSettings = new GyroSwipeSettings();
-            GyroMouseSmoothingSettings = new GyroMouseSmoothingSettings();
             LSOutputSettings = new StickModeOutputSettings();
             RSOutputSettings = new StickModeOutputSettings();
             DualSenseControllerSettings = new DualSenseControllerSettings();
@@ -1605,7 +1608,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             LightbarSettingInfo lightbarSettings = source.lightbarSettingInfo[deviceIndex];
             LightbarDS4WinInfo lightInfo = lightbarSettings.ds4winSettings;
 
-            UseDs3PitchRollSim = source.useDs3PitchRollSim;
+            UseDs3PitchRollSim = source.useDs3PitchRollSim[deviceIndex];
             TouchToggle = source.enableTouchToggle[deviceIndex];
             IdleDisconnect = source.idleDisconnectTimeout[deviceIndex];
             OutputDataToDS4 = source.enableOutputDataToDS4[deviceIndex];
@@ -1728,7 +1731,9 @@ namespace DS4WinWPF.DS4Control.DTOXml
             _sxAntiDeadZone = source.SXAntiDeadzone[deviceIndex];
             _szAntiDeadZone = source.SZAntiDeadzone[deviceIndex];
 
-            Sensitivity = $"{source.LSSens[deviceIndex]}|{source.RSSens[deviceIndex]}|{source.l2Sens[deviceIndex]}|{source.r2Sens[deviceIndex]}|{source.SXSens[deviceIndex]}|{source.SZSens[deviceIndex]}";
+            // Always with a dot, so the file means the same in every language.
+            Sensitivity = FormattableString.Invariant(
+                $"{source.LSSens[deviceIndex]}|{source.RSSens[deviceIndex]}|{source.l2Sens[deviceIndex]}|{source.r2Sens[deviceIndex]}|{source.SXSens[deviceIndex]}|{source.SZSens[deviceIndex]}");
 
             ChargingType = lightInfo.chargingType;
             _mouseAcceleration = source.buttonMouseInfos[deviceIndex].mouseAccel;
@@ -1908,7 +1913,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             SZOutputCurveMode = source.stickOutputCurveString(source.getSZOutCurveMode(deviceIndex));
             _trackballMode = source.trackballMode[deviceIndex];
             TrackballFriction = source.trackballFriction[deviceIndex];
-            TouchRelMouseRotation = source.touchpadRelMouse[deviceIndex].rotation;
+            _touchRelMouseRotationRad = source.touchpadRelMouse[deviceIndex].rotation;
             TouchRelMouseMinThreshold = source.touchpadRelMouse[deviceIndex].minThreshold;
             TouchpadAbsMouseSettings = new TouchpadAbsMouseSettingsSerialize()
             {
@@ -1930,6 +1935,8 @@ namespace DS4WinWPF.DS4Control.DTOXml
                 MaxOutputEnabled = source.touchMStickInfo[deviceIndex].maxOutputEnabled,
                 VerticalScale = source.touchMStickInfo[deviceIndex].vertScale,
                 OutputCurve = source.touchMStickInfo[deviceIndex].outputCurve,
+                TrackballMode = source.touchMStickInfo[deviceIndex].trackballMode,
+                TrackballFriction = source.touchMStickInfo[deviceIndex].trackballFriction,
                 RotationRad = source.touchMStickInfo[deviceIndex].rotationRad,
                 SmoothingSettings = new TouchpadMouseStickSerializer.SmoothingGroupSerializer()
                 {
@@ -2090,6 +2097,13 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         }
                     }
                 }
+
+                // Shift extras do nothing without the button that shifts them.
+                if (hasExtrasValue && dcs.shiftTrigger > 0)
+                {
+                    shiftExtrasSerializer.CustomMapExtras.TryAdd(dcs.control, dcs.shiftExtras);
+                    shiftExtrasSerializer.ShiftTriggers.TryAdd(dcs.control, dcs.shiftTrigger);
+                }
             }
 
             if (buttonSerializer.CustomMapButtons.Count > 0)
@@ -2156,6 +2170,8 @@ namespace DS4WinWPF.DS4Control.DTOXml
                 throw new ArgumentOutOfRangeException("Device Index must be set");
             }
 
+            // A file without a colour keeps the slot's own default colour.
+            _ledColor = destination.lightbarSettingInfo[deviceIndex].ds4winSettings.m_Led;
             PostProcessXml();
 
             LightbarSettingInfo lightbarSettings = destination.lightbarSettingInfo[deviceIndex];
@@ -2167,7 +2183,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             destination.lightbarSettingInfo[deviceIndex].mode = LightbarMode;
             lightInfo.m_Led = _ledColor;
 
-            destination.useDs3PitchRollSim = UseDs3PitchRollSim;
+            destination.useDs3PitchRollSim[deviceIndex] = UseDs3PitchRollSim;
             destination.debouncingMs[deviceIndex] = DebouncingMs;
             destination.inverseRumbleMotors[deviceIndex] = InverseRumbleMotors;
             destination.leftStickDriftXAxis[deviceIndex] = LeftStickDriftXAxis;
@@ -2291,7 +2307,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
 
                 try
                 {
-                    if (double.TryParse(s[0], out double temp))
+                    if (XmlDataUtilities.TryParseDecimal(s[0], out double temp))
                     {
                         destination.LSSens[deviceIndex] = Math.Clamp(temp, 0.1, 5.0);
                     }
@@ -2300,7 +2316,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         destination.LSSens[deviceIndex] = 1.0;
                     }
 
-                    if (double.TryParse(s[1], out double tempRSSens))
+                    if (XmlDataUtilities.TryParseDecimal(s[1], out double tempRSSens))
                     {
                         destination.RSSens[deviceIndex] = Math.Clamp(tempRSSens, 0.1, 5.0);
                     }
@@ -2309,7 +2325,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         destination.RSSens[deviceIndex] = 1.0;
                     }
 
-                    if (double.TryParse(s[2], out double tempL2Sens))
+                    if (XmlDataUtilities.TryParseDecimal(s[2], out double tempL2Sens))
                     {
                         destination.l2Sens[deviceIndex] = Math.Clamp(tempL2Sens, 0.1, 10.0);
                     }
@@ -2318,7 +2334,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         destination.l2Sens[deviceIndex] = 1.0;
                     }
 
-                    if (double.TryParse(s[3], out double tempR2Sens))
+                    if (XmlDataUtilities.TryParseDecimal(s[3], out double tempR2Sens))
                     {
                         destination.r2Sens[deviceIndex] = Math.Clamp(tempR2Sens, 0.1, 10.0);
                     }
@@ -2327,7 +2343,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         destination.r2Sens[deviceIndex] = 1.0;
                     }
 
-                    if (double.TryParse(s[4], out double tempSXSens))
+                    if (XmlDataUtilities.TryParseDecimal(s[4], out double tempSXSens))
                     {
                         destination.SXSens[deviceIndex] = Math.Clamp(tempSXSens, 0.0, 5.0);
                     }
@@ -2336,7 +2352,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         destination.SXSens[deviceIndex] = 1.0;
                     }
 
-                    if (double.TryParse(s[5], out double tempSZSens))
+                    if (XmlDataUtilities.TryParseDecimal(s[5], out double tempSZSens))
                     {
                         destination.SZSens[deviceIndex] = Math.Clamp(tempSZSens, 0.0, 5.0);
                     }
@@ -2559,7 +2575,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             destination.setSZOutCurveMode(deviceIndex, destination.stickOutputCurveId(SZOutputCurveMode));
             destination.trackballMode[deviceIndex] = _trackballMode;
             destination.trackballFriction[deviceIndex] = TrackballFriction;
-            destination.touchpadRelMouse[deviceIndex].rotation = TouchRelMouseRotation;
+            destination.touchpadRelMouse[deviceIndex].rotation = _touchRelMouseRotationRad;
             destination.touchpadRelMouse[deviceIndex].minThreshold = TouchRelMouseMinThreshold;
 
             if (TouchpadAbsMouseSettings != null)
@@ -2582,6 +2598,8 @@ namespace DS4WinWPF.DS4Control.DTOXml
                 destination.touchMStickInfo[deviceIndex].maxOutputEnabled = TouchpadMouseStickSettings.MaxOutputEnabled;
                 destination.touchMStickInfo[deviceIndex].vertScale = TouchpadMouseStickSettings.VerticalScale;
                 destination.touchMStickInfo[deviceIndex].outputCurve = TouchpadMouseStickSettings.OutputCurve;
+                destination.touchMStickInfo[deviceIndex].trackballMode = TouchpadMouseStickSettings.TrackballMode;
+                destination.touchMStickInfo[deviceIndex].trackballFriction = TouchpadMouseStickSettings.TrackballFriction;
                 destination.touchMStickInfo[deviceIndex].rotationRad = TouchpadMouseStickSettings.RotationRad;
                 if (TouchpadMouseStickSettings.SmoothingSettings != null)
                 {
@@ -2758,7 +2776,16 @@ namespace DS4WinWPF.DS4Control.DTOXml
                     foreach (KeyValuePair<DS4Controls, string> pair in ShiftControl.Extras.CustomMapExtras)
                     {
                         destination.UpdateDS4CExtra(deviceIndex,
-                            pair.Key.ToString(), false, pair.Value);
+                            pair.Key.ToString(), true, pair.Value);
+
+                        // A shift layer that only has extras has no action to
+                        // bring the shift button along.
+                        DS4ControlSettings dcs = destination.GetDS4CSetting(deviceIndex, pair.Key);
+                        if (dcs != null && dcs.shiftTrigger == 0 &&
+                            ShiftControl.Extras.ShiftTriggers.TryGetValue(pair.Key, out int shiftT))
+                        {
+                            dcs.shiftTrigger = shiftT;
+                        }
                     }
                 }
 
@@ -2792,12 +2819,12 @@ namespace DS4WinWPF.DS4Control.DTOXml
 
                 if (!string.IsNullOrEmpty(GreenColorString))
                 {
-                    byte.TryParse(RedColorString, out _ledColor.green);
+                    byte.TryParse(GreenColorString, out _ledColor.green);
                 }
 
                 if (!string.IsNullOrEmpty(BlueColorString))
                 {
-                    byte.TryParse(RedColorString, out _ledColor.blue);
+                    byte.TryParse(BlueColorString, out _ledColor.blue);
                 }
             }
 
@@ -2917,7 +2944,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
 
     public class StickAxialDeadOptionsSerializer
     {
-        private int _deadZoneX;
+        private int _deadZoneX = StickDeadZoneInfo.DEFAULT_DEADZONE;
         [XmlElement("DeadZoneX")]
         public int DeadZoneX
         {
@@ -2925,7 +2952,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _deadZoneX = Math.Clamp(value, 0, 127);
         }
 
-        private int _deadZoneY;
+        private int _deadZoneY = StickDeadZoneInfo.DEFAULT_DEADZONE;
         [XmlElement("DeadZoneY")]
         public int DeadZoneY
         {
@@ -2933,7 +2960,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _deadZoneY = Math.Clamp(value, 0, 127);
         }
 
-        private int _maxZoneX;
+        private int _maxZoneX = StickDeadZoneInfo.DEFAULT_MAXZONE;
         [XmlElement("MaxZoneX")]
         public int MaxZoneX
         {
@@ -2941,7 +2968,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _maxZoneX = Math.Clamp(value, 0, 100);
         }
 
-        private int _maxZoneY;
+        private int _maxZoneY = StickDeadZoneInfo.DEFAULT_MAXZONE;
         [XmlElement("MaxZoneY")]
         public int MaxZoneY
         {
@@ -2949,7 +2976,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _maxZoneY = Math.Clamp(value, 0, 100);
         }
 
-        private int _antiDeadZoneX;
+        private int _antiDeadZoneX = StickDeadZoneInfo.DEFAULT_ANTIDEADZONE;
         [XmlElement("AntiDeadZoneX")]
         public int AntiDeadZoneX
         {
@@ -2957,7 +2984,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _antiDeadZoneX = Math.Clamp(value, 0, 100);
         }
 
-        private int _antiDeadZoneY;
+        private int _antiDeadZoneY = StickDeadZoneInfo.DEFAULT_ANTIDEADZONE;
         [XmlElement("AntiDeadZoneY")]
         public int AntiDeadZoneY
         {
@@ -2965,7 +2992,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _antiDeadZoneY = Math.Clamp(value, 0, 100);
         }
 
-        private double _maxOutputX;
+        private double _maxOutputX = StickDeadZoneInfo.DEFAULT_MAXOUTPUT;
         [XmlElement("MaxOutputX")]
         public double MaxOutputX
         {
@@ -2973,7 +3000,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _maxOutputX = Math.Clamp(value, 0.0, 100.0);
         }
 
-        private double _maxOutputY;
+        private double _maxOutputY = StickDeadZoneInfo.DEFAULT_MAXOUTPUT;
         [XmlElement("MaxOutputY")]
         public double MaxOutputY
         {
@@ -3185,6 +3212,10 @@ namespace DS4WinWPF.DS4Control.DTOXml
 
     public class GyroMouseSmoothingSettings : GyroMouseStickSmoothingSettings
     {
+        public GyroMouseSmoothingSettings()
+        {
+            _smoothingMinCutoff = GyroMouseInfo.DEFAULT_MINCUTOFF;
+        }
     }
 
     public class GyroSwipeSettings
@@ -3269,25 +3300,25 @@ namespace DS4WinWPF.DS4Control.DTOXml
         public double RealWorldCalibration
         {
             get; set;
-        }
+        } = DS4Windows.FlickStickSettings.DEFAULT_REAL_WORLD_CALIBRATION;
 
         [XmlElement("FlickThreshold")]
         public double FlickThreshold
         {
             get; set;
-        }
+        } = DS4Windows.FlickStickSettings.DEFAULT_FLICK_THRESHOLD;
 
         [XmlElement("FlickTime")]
         public double FlickTime
         {
             get; set;
-        }
+        } = DS4Windows.FlickStickSettings.DEFAULT_FLICK_TIME;
 
         [XmlElement("MinAngleThreshold")]
         public double MinAngleThreshold
         {
             get; set;
-        }
+        } = DS4Windows.FlickStickSettings.DEFAULT_MIN_ANGLE_THRESHOLD;
     }
 
     public class DualSenseControllerSettings
@@ -3585,11 +3616,45 @@ namespace DS4WinWPF.DS4Control.DTOXml
             set => _outputCurve = value;
         }
 
+        // Both were missing here, so turning the trackball off or changing its
+        // friction was lost at the next load. A file without them gets the
+        // defaults it always got.
+        private bool _trackballMode = TouchMouseStickInfo.TRACKBALL_MODE_DEFAULT;
+        [XmlIgnore]
+        public bool TrackballMode
+        {
+            get => _trackballMode;
+            set => _trackballMode = value;
+        }
+
+        [XmlElement("TrackballMode")]
+        public string TrackballModeString
+        {
+            get => _trackballMode.ToString();
+            set => _trackballMode = XmlDataUtilities.StrToBool(value);
+        }
+        public bool ShouldSerializeTrackballModeString()
+        {
+            return _trackballMode != TouchMouseStickInfo.TRACKBALL_MODE_DEFAULT;
+        }
+
+        private double _trackballFriction = TouchMouseStickInfo.TRACKBALL_FRICTION_DEFAULT;
+        [XmlElement("TrackballFriction")]
+        public double TrackballFriction
+        {
+            get => _trackballFriction;
+            set => _trackballFriction = value;
+        }
+        public bool ShouldSerializeTrackballFriction()
+        {
+            return _trackballFriction != TouchMouseStickInfo.TRACKBALL_FRICTION_DEFAULT;
+        }
+
         private double _rotationRad = TouchMouseStickInfo.ANG_RAD_DEFAULT;
         [XmlElement("Rotation")]
         public int Rotation
         {
-            get => (int)(_rotationRad / 180 * Math.PI);
+            get => Convert.ToInt32(_rotationRad * 180.0 / Math.PI);
             set => _rotationRad = value * Math.PI / 180.0;
         }
 
@@ -3783,12 +3848,14 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         if (item.Attributes["Trigger"] != null)
                         {
                             int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                            shiftTriggers.TryAdd(currentControl, shiftT);
+                            shiftTriggers[currentControl] = shiftT;
                         }
 
                         //UpdateDS4CSetting(device, item.Name, false, getX360ControlsByName(item.InnerText), "", DS4KeyType.None, 0);
-                        customMapButtons.Add(Global.getDS4ControlsByName(item.Name),
-                            Global.getX360ControlsByName(item.InnerText));
+                        // The last entry wins when a hand-edited file names a
+                        // control twice. Add threw and the profile was refused.
+                        customMapButtons[Global.getDS4ControlsByName(item.Name)] =
+                            Global.getX360ControlsByName(item.InnerText);
                     }
                 }
             }
@@ -3840,11 +3907,11 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         if (item.Attributes["Trigger"] != null)
                         {
                             int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                            shiftTriggers.TryAdd(currentControl, shiftT);
+                            shiftTriggers[currentControl] = shiftT;
                         }
 
                         //UpdateDS4CSetting(device, item.Name, false, wvk, "", DS4KeyType.None, 0);
-                        customMapKeys.Add(Global.getDS4ControlsByName(item.Name), wvk);
+                        customMapKeys[Global.getDS4ControlsByName(item.Name)] = wvk;
                     }
                 }
             }
@@ -3895,10 +3962,10 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         if (item.Attributes["Trigger"] != null)
                         {
                             int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                            shiftTriggers.TryAdd(currentControl, shiftT);
+                            shiftTriggers[currentControl] = shiftT;
                         }
 
-                        customMapMacros.Add(Global.getDS4ControlsByName(item.Name), item.InnerText);
+                        customMapMacros[Global.getDS4ControlsByName(item.Name)] = item.InnerText;
                     }
 
                     //string[] skeys;
@@ -3985,11 +4052,11 @@ namespace DS4WinWPF.DS4Control.DTOXml
                             if (item.Attributes["Trigger"] != null)
                             {
                                 int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                                shiftTriggers.TryAdd(currentControl, shiftT);
+                                shiftTriggers[currentControl] = shiftT;
                             }
 
                             //UpdateDS4CKeyType(device, item.Name, false, keyType);
-                            customMapKeyTypes.Add(Global.getDS4ControlsByName(item.Name), keyType);
+                            customMapKeyTypes[Global.getDS4ControlsByName(item.Name)] = keyType;
                         }
                     }
                 }
@@ -4057,11 +4124,11 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         if (item.Attributes["Trigger"] != null)
                         {
                             int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                            shiftTriggers.TryAdd(currentControl, shiftT);
+                            shiftTriggers[currentControl] = shiftT;
                         }
 
                         //UpdateDS4CExtra(device, item.Name, false, item.InnerText);
-                        customMapExtras.Add(Global.getDS4ControlsByName(item.Name), item.InnerText);
+                        customMapExtras[Global.getDS4ControlsByName(item.Name)] = item.InnerText;
                     }
                 }
             }
@@ -4113,10 +4180,10 @@ namespace DS4WinWPF.DS4Control.DTOXml
                         if (item.Attributes["Trigger"] != null)
                         {
                             int.TryParse(item.Attributes["Trigger"].Value, out int shiftT);
-                            shiftTriggers.TryAdd(currentControl, shiftT);
+                            shiftTriggers[currentControl] = shiftT;
                         }
 
-                        customMapMacro.Add(Global.getDS4ControlsByName(item.Name), item.InnerText);
+                        customMapMacro[Global.getDS4ControlsByName(item.Name)] = item.InnerText;
                     }
                 }
             }

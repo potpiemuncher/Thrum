@@ -36,12 +36,13 @@ using static DS4Windows.Global;
 
 namespace DS4Windows
 {
-    public class ControlService
+    public partial class ControlService
     {
         private readonly DualSenseAudioPassthrough dualSenseAudioPassthrough = new DualSenseAudioPassthrough();
         private readonly DualShock4AudioPassthrough dualShock4AudioPassthrough = new DualShock4AudioPassthrough();
         private readonly DualSenseMicrophonePassthrough dualSenseMicrophonePassthrough = new DualSenseMicrophonePassthrough();
         private readonly AudioHapticsService audioHapticsService = new AudioHapticsService();
+        private readonly object audioHapticsOwnerLock = new object();
         private readonly ViiperOutDevice[] playStationFeatureOutputDevices =
             new ViiperOutDevice[MAX_DS4_CONTROLLER_COUNT];
         private readonly object playStationFeatureOutputLock = new object();
@@ -83,16 +84,18 @@ namespace DS4Windows
 
         /// <summary>
         /// Whether an entry already in HidHide's hidden-device list is Thrum's.
-        /// Entries this build recorded are; with no record yet (an older build
-        /// added it, and kept no record) it is treated as Thrum's once, as
-        /// before. Anything else was added by the user and is left alone.
+        /// Only the recorded ones are. Without a record every entry used to count
+        /// as Thrum's, so a controller the user had hidden before Thrum's first
+        /// start was shown to games again at the first Stop.
         /// Call under <see cref="hidHideSessionLock"/>.
         /// </summary>
-        private bool HidHideEntryIsOursLocked(string instanceId)
-        {
-            HidHideOwnershipRecord record = HidHideOwnershipLocked();
-            return record.OwnsHiddenDevice(instanceId) || !record.Existed;
-        }
+        private bool HidHideEntryIsOursLocked(string instanceId) =>
+            HidHideOwnershipLocked().OwnsHiddenDevice(instanceId);
+
+        // Tests replace this, so none of them reaches the real driver.
+        internal Func<bool, HidHideAPIDevice> openHidHide =
+            writeAccess => new HidHideAPIDevice(writeAccess);
+        private readonly HashSet<string> hidHideForeignEntriesReported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // Might be useful for ScpVBus build
         public const int EXPANDED_CONTROLLER_COUNT = 8;
         public const int MAX_DS4_CONTROLLER_COUNT = Global.MAX_DS4_CONTROLLER_COUNT;
@@ -106,6 +109,11 @@ namespace DS4Windows
         public int activeControllers = 0;
         public Mouse[] touchPad = new Mouse[MAX_DS4_CONTROLLER_COUNT];
         public bool running = false;
+        /// <summary>
+        /// True from the moment Stop begins until the next Start. Not the
+        /// opposite of <see cref="running"/>, which is also false during Start.
+        /// </summary>
+        internal volatile bool ServiceStopping;
         public bool loopControllers = true;
         public bool inServiceTask = false;
         private DS4State[] MappedState = new DS4State[MAX_DS4_CONTROLLER_COUNT];
@@ -171,7 +179,7 @@ namespace DS4Windows
         private DS4State[] oscState = new DS4State[MAX_DS4_CONTROLLER_COUNT];
         public HandleOscPacket oscCallback;
 
-        public UDPListener oscListener;
+        public OscListener oscListener;
         public UDPSender oscSender;
 
         void GetPadDetailForIdx(int padIdx, ref DualShockPadMeta meta)
@@ -282,7 +290,10 @@ namespace DS4Windows
             outputslotMan = new OutputSlotManager(
                 EnsureHidHideDoesNotCloakVirtualSonyOutputs);
             //outputslotMan.SlotAssigned += OutputslotMan_SlotAssigned;
+            CreateOutputRecovery();
             deviceOptions = Global.DeviceOptions;
+            dualSenseAudioPassthrough.GameHapticsRelayChanged +=
+                WiredGameHapticsRelayChanged;
 
             DS4Devices.ExclusiveOpenRefused += DS4Devices_ExclusiveOpenRefused;
             DS4Devices.PrepareDS4Init = PrepareDS4DeviceInit;
@@ -812,7 +823,7 @@ namespace DS4Windows
             if (Global.hidHideInstalled)
             {
                 LogDebug("HidHide control device found");
-                using (HidHideAPIDevice hidHideDevice = new HidHideAPIDevice())
+                using (HidHideAPIDevice hidHideDevice = openHidHide(true))
                 {
                     if (!hidHideDevice.IsOpen())
                     {
@@ -831,7 +842,13 @@ namespace DS4Windows
                     }
 
 
-                    List<string> dosPaths = hidHideDevice.GetWhitelist();
+                    if (!hidHideDevice.TryGetWhitelist(out List<string> dosPaths,
+                        out string whitelistFailure))
+                    {
+                        StartupDiag(whitelistFailure);
+                        LogDebug($"The list of programs HidHide allows could not be read, so it was not changed. If {ExeName} cannot see your controller, add it in the HidHide Configuration Client.", true);
+                        return;
+                    }
 
                     int maxPathCheckLength = 512;
                     StringBuilder sb = new StringBuilder(maxPathCheckLength);
@@ -922,14 +939,14 @@ namespace DS4Windows
                 hidDeviceHidingForced = false; // No known equivalent in HidHide
                 hidDeviceHidingEnabled = false;
 
-                using (HidHideAPIDevice hidHideDevice = new HidHideAPIDevice(writeAccess: false))
+                using (HidHideAPIDevice hidHideDevice = openHidHide(false))
                 {
                     if (!hidHideDevice.IsOpen())
                     {
                         return;
                     }
 
-                    bool active = hidHideDevice.GetActiveState();
+                    hidHideDevice.TryGetActiveState(out bool active);
                     List<string> instances = hidHideDevice.GetBlacklist();
 
                     hidDeviceHidingEnabled = active;
@@ -1021,8 +1038,12 @@ namespace DS4Windows
             if (!Global.hidHideInstalled || dev == null) return false;
 
             string instanceId = Global.GetInstanceIdFromDevicePath(dev.HidDevice.DevicePath);
-            if (string.IsNullOrEmpty(instanceId)) return false;
+            return !string.IsNullOrEmpty(instanceId) &&
+                EnsureHidHideSession(instanceId, dev);
+        }
 
+        internal bool EnsureHidHideSession(string instanceId, DS4Device dev)
+        {
             bool alreadyManaged;
             lock (hidHideSessionLock)
             {
@@ -1033,11 +1054,17 @@ namespace DS4Windows
 
             try
             {
-                using (HidHideAPIDevice hidHideDevice = new HidHideAPIDevice())
+                using (HidHideAPIDevice hidHideDevice = openHidHide(true))
                 {
                     if (!hidHideDevice.IsOpen()) return false;
 
-                    bool active = hidHideDevice.GetActiveState();
+                    if (!hidHideDevice.TryGetActiveState(out bool active))
+                    {
+                        // Unknown, so it could not be put back at Stop either.
+                        StartupDiag($"HidHide cloaking state could not be read; not hiding {dev.DisplayName} ({instanceId})");
+                        return false;
+                    }
+
                     lock (hidHideSessionLock)
                     {
                         hidHideActiveStateBeforeManagedSession ??= active;
@@ -1099,7 +1126,14 @@ namespace DS4Windows
                     // The user hid it in the HidHide client: it is hidden, and
                     // stays hidden after Thrum stops. Thrum used to take such an
                     // entry over and delete it at Stop.
+                    // An entry left by a crash of an old version, which kept no
+                    // record, looks the same; the message says how to remove it.
                     StartupDiag($"HidHide entry for {dev.DisplayName} ({instanceId}) was added outside Thrum; left as is");
+                    if (hidHideForeignEntriesReported.Add(instanceId))
+                    {
+                        LogDebug($"{dev.DisplayName} was already hidden in HidHide, so it stays hidden from other programs when {ProductInfo.ProductName} stops. To show it to them again, untick it in the HidHide Configuration Client.");
+                    }
+
                     return true;
                 }
 
@@ -1168,7 +1202,7 @@ namespace DS4Windows
             return true;
         }
 
-        private void ReleaseHidHideManagedDevices()
+        internal void ReleaseHidHideManagedDevices()
         {
             if (!Global.hidHideInstalled) return;
 
@@ -1191,7 +1225,7 @@ namespace DS4Windows
 
             try
             {
-                using (HidHideAPIDevice hidHideDevice = new HidHideAPIDevice())
+                using (HidHideAPIDevice hidHideDevice = openHidHide(true))
                 {
                     if (!hidHideDevice.IsOpen())
                     {
@@ -1449,17 +1483,18 @@ namespace DS4Windows
         {
             if (state)
             {
-                // The callback runs on SharpOSC's listener thread, so an
+                // The callback runs on the listener's own thread, so an
                 // exception there ended the whole app: an OSC bundle failed the
                 // cast, and a short address, a missing argument or an
                 // out-of-range controller number indexed past an array -
-                // anything on the network can send those. An unreadable packet
+                // any sender can cause those. An unreadable packet
                 // is now dropped and reported once per session. A port that is
                 // already taken no longer aborts the controller service start.
                 try
                 {
-                    oscListener = new UDPListener(Global.getOSCServerPortNum(),
-                        callback: GuardedOscCallback);
+                    oscListener = new OscListener(Global.getOSCServerPortNum(),
+                        Global.isOSCServerOpenToNetwork(),
+                        packet => oscCallback(packet), LogUnreadableOsc);
                 }
                 catch (Exception e)
                 {
@@ -1469,6 +1504,12 @@ namespace DS4Windows
                 }
 
                 AppLogger.LogToGui("OSC LISTENER STARTED AT PORT: " + Global.getOSCServerPortNum(), false);
+                if (Global.TakeOSCServerNetworkNotice())
+                {
+                    AppLogger.LogToGui("The OSC server now accepts messages from this PC only. " +
+                        "To send commands from a phone or another computer, turn on " +
+                        "\"Accept messages from other devices\" under Settings > Advanced settings.", true);
+                }
             }
             else if (oscListener != null)
             {
@@ -1480,18 +1521,11 @@ namespace DS4Windows
 
         private int oscUnreadablePacketLogged;
 
-        private void GuardedOscCallback(OscPacket packet)
+        private void LogUnreadableOsc(Exception e)
         {
-            try
+            if (Interlocked.Exchange(ref oscUnreadablePacketLogged, 1) == 0)
             {
-                oscCallback(packet);
-            }
-            catch (Exception e)
-            {
-                if (Interlocked.Exchange(ref oscUnreadablePacketLogged, 1) == 0)
-                {
-                    AppLogger.LogToGui("Ignored an OSC message that could not be read: " + e.Message, false);
-                }
+                AppLogger.LogToGui("Ignored an OSC message that could not be read: " + e.Message, false);
             }
         }
 
@@ -1677,7 +1711,7 @@ namespace DS4Windows
                     OutSlotDevice.ReserveStatus.Permanent)
                 {
                     OutputDevice outDevice = EstablishOutDevice(0, slotDevice.PermanentType);
-                    outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, slotDevice.PermanentType);
+                    outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, slotDevice.PermanentType, slotDevice.Index);
                 }
             }
             /*OutSlotDevice slotDevice =
@@ -1711,6 +1745,10 @@ namespace DS4Windows
             contType = contType.Normalize();
             StartupDiag($"EstablishOutDevice begin index={index} contType={contType}");
             OutputDevice temp = outputslotMan.AllocateController(contType);
+            if (temp is ViiperOutDevice viiperOutput)
+            {
+                viiperOutput.OutputFailed += VirtualOutput_Failed;
+            }
             StartupDiag($"EstablishOutDevice end index={index} contType={contType} result={temp?.GetType().Name ?? "null"}");
             return temp;
         }
@@ -1734,8 +1772,30 @@ namespace DS4Windows
                 slotDevice.CurrentInputBound == OutSlotDevice.InputBound.Unbound)
             {
                 OutputDevice outDevice = EstablishOutDevice(-1, contType);
-                outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, contType);
+                outputslotMan.DeferredPlugin(outDevice, -1, "", outputDevices, contType, slotDevice.Index);
             }
+        }
+
+        /// <summary>
+        /// Puts a new device of the same kind into a slot whose device stopped
+        /// working. Returns the slot, or null when there is none or the new
+        /// device could not be created.
+        /// </summary>
+        private OutSlotDevice ReplaceLostSlotDevice(OutSlotDevice slotDevice, OutContType contType)
+        {
+            if (slotDevice == null)
+            {
+                return null;
+            }
+
+            if (slotDevice.OutputDevice is OutputDevice lost)
+            {
+                outputslotMan.DeferredRemoval(lost, -1, outputDevices, true);
+            }
+
+            outputslotMan.DeferredPlugin(EstablishOutDevice(-1, contType), -1, "",
+                outputDevices, contType, slotDevice.Index);
+            return slotDevice.OutputDevice != null ? slotDevice : null;
         }
 
         public void DetachUnboundOutDev(OutSlotDevice slotDevice)
@@ -1760,6 +1820,11 @@ namespace DS4Windows
             if (!getDInputOnly(index))
             {
                 slotDevice = outputslotMan.FindExistUnboundSlotType(contType);
+                if (slotDevice == null && useDInputOnly[index])
+                {
+                    slotDevice = ReplaceLostSlotDevice(
+                        outputslotMan.FindLostUnboundSlotType(contType), contType);
+                }
                 StartupDiag($"PluginOutDev existingSlot index={index} found={slotDevice != null} slot={(slotDevice != null ? slotDevice.Index + 1 : 0)}");
             }
 
@@ -1779,7 +1844,10 @@ namespace DS4Windows
                             OutputDevice tempViiper = EstablishOutDevice(index, contType);
                             outputslotMan.DeferredPlugin(tempViiper, index,
                                 $"{device.DisplayName} [{device.MacAddress}]", outputDevices, contType);
-                            success = true;
+                            // Another controller may have taken the slot found
+                            // above in the meantime. Ask which one it got.
+                            slotDevice = outputslotMan.GetOutSlotDevice(tempViiper);
+                            success = slotDevice != null;
                         }
                         else
                         {
@@ -1788,7 +1856,7 @@ namespace DS4Windows
                     }
                     else
                     {
-                        slotDevice.CurrentInputBound = OutSlotDevice.InputBound.Bound;
+                        slotDevice.BindInput(index, $"{device.DisplayName} [{device.MacAddress}]");
                         outputDevices[index] = slotDevice.OutputDevice;
                         slotDevice.CurrentType = contType;
                         success = true;
@@ -1838,7 +1906,7 @@ namespace DS4Windows
                         }
                         else if (slotDevice.CurrentAttachedStatus == OutSlotDevice.AttachedStatus.Attached)
                         {
-                            slotDevice.CurrentInputBound = OutSlotDevice.InputBound.Unbound;
+                            slotDevice.UnbindInput();
                             dev.ResetState();
                             dev.RemoveFeedbacks();
                         }
@@ -1859,6 +1927,7 @@ namespace DS4Windows
         {
             StartupDiag($"ControlService.Start enter showlog={showlog} running={running} inServiceTask={inServiceTask} admin={Global.IsAdministrator()}");
             inServiceTask = true;
+            ServiceStopping = false;
             {
                 // Initialize output KBM handler at start of ControlService
                 StartupDiag("ControlService.Start before InitOutputKBMHandler");
@@ -1923,17 +1992,6 @@ namespace DS4Windows
                 StartupDiag($"UpdateHidHiddenAttributes begin exclusive={DS4Devices.isExclusiveMode}");
                 UpdateHidHiddenAttributes();
                 StartupDiag("UpdateHidHiddenAttributes end");
-
-                if (Global.openRGBSyncEnabled)
-                {
-                    StartupDiag($"OpenRGB start begin port={Global.openRGBServerPort}");
-                    bool openRGBStarted = OpenRGBServer.Instance.Start(Global.openRGBServerPort);
-                    StartupDiag($"OpenRGB start end started={openRGBStarted}");
-                    if (showlog)
-                        LogDebug(openRGBStarted
-                            ? $"OpenRGB server listening on port {Global.openRGBServerPort}"
-                            : $"OpenRGB server could not bind to port {Global.openRGBServerPort} - lightbar will use profile colour");
-                }
 
                 if (showlog)
                 {
@@ -2174,16 +2232,11 @@ namespace DS4Windows
             StartupDiag($"ControlService.Stop enter showlog={showlog} immediate={immediateUnplug} running={running}");
             if (running)
             {
-                if (OpenRGBServer.Instance.IsRunning)
-                {
-                    StartupDiag("ControlService.Stop OpenRGB stop begin");
-                    OpenRGBServer.Instance.Stop();
-                    StartupDiag("ControlService.Stop OpenRGB stop end");
-                }
-
+                ServiceStopping = true;
                 running = false;
                 runHotPlug = false;
                 inServiceTask = true;
+                StopOutputRecovery();
                 StopGameBarStateTimer();
                 StopAllGameBarCompatibilityOutputs();
                 StartupDiag("ControlService.Stop PreServiceStop begin");
@@ -2812,6 +2865,7 @@ namespace DS4Windows
                     PlayStationFeatureOutputPolicy.GetViiperType(
                         desiredSidecar),
                     audioOnlySidecar: true);
+                sidecar.OutputFailed += VirtualOutput_Failed;
                 try
                 {
                     StartupDiag(
@@ -3015,7 +3069,8 @@ namespace DS4Windows
                         speakerCaptureEndpointId,
                         DualSenseAudioSpeakerEndpointId[ind],
                         playStationFeatureOutputType,
-                        playStationFeatureOutput);
+                        playStationFeatureOutput,
+                        relayGameHaptics: nativeAudioPath);
                 }
                 else
                 {
@@ -3086,32 +3141,75 @@ namespace DS4Windows
                 dualSenseMicrophonePassthrough.Stop();
             }
 
-            // Issue #87: with the game as the haptics source, Audio Haptics is
-            // switched off for that profile rather than stacking a second
-            // source onto the same Bluetooth stream.
-            AudioHapticsProfileSettings audioHapticsSettings =
-                Global.store.audioHapticsSettings[ind];
-            if (nativeAudioPath && audioHapticsSettings?.Enabled == true)
-            {
-                if (audioHapticsService.SuspendForNativeHaptics(ind))
-                {
-                    LogDebug($"Audio Haptics is off for controller {ind + 1}: " +
-                        "the game drives haptics through the virtual " +
-                        $"{Global.OutContType[ind].Normalize().ToDisplayName()}.");
-                }
-            }
-            else
-            {
-                audioHapticsService.Start(ind, device,
-                    audioHapticsSettings,
-                    playStationFeatureOutputType,
-                    DualSenseAudioSpeakerEndpointId[ind],
-                    playStationFeatureOutput?.DirectSpeakerUsbipPort ?? -1);
-            }
+            StartOrSuspendAudioHaptics(ind, device, playStationFeatureOutput);
 
             if (!startUp)
             {
                 CheckLauchProfileOption(ind, device);
+            }
+        }
+
+        // Issue #87: with the game as the haptics source, Audio Haptics is
+        // switched off for that profile rather than stacking a second source
+        // onto the same stream.
+        private void StartOrSuspendAudioHaptics(int ind, DS4Device device,
+            ViiperOutDevice playStationFeatureOutput)
+        {
+            // Also called from the wired relay's timer thread.
+            lock (audioHapticsOwnerLock)
+            {
+                AudioHapticsProfileSettings audioHapticsSettings =
+                    Global.store.audioHapticsSettings[ind];
+                bool wiredDualSense = IsWiredDualSense(device);
+                if (audioHapticsSettings?.Enabled == true &&
+                    ControllerRuntimeStatusPolicy.ShouldSuspendAudioHaptics(
+                        NativeAudioPathOwnsControllerAudio(ind,
+                            playStationFeatureOutput),
+                        wiredDualSense, wiredDualSense &&
+                            dualSenseAudioPassthrough.CarriesGameHaptics(ind)))
+                {
+                    if (audioHapticsService.SuspendForNativeHaptics(ind))
+                    {
+                        LogDebug($"Audio Haptics is off for controller {ind + 1}: " +
+                            "the game drives haptics through the virtual " +
+                            $"{Global.OutContType[ind].Normalize().ToDisplayName()}.");
+                    }
+                }
+                else
+                {
+                    audioHapticsService.Start(ind, device,
+                        audioHapticsSettings,
+                        playStationFeatureOutput?.OutputType ?? OutContType.None,
+                        DualSenseAudioSpeakerEndpointId[ind],
+                        playStationFeatureOutput?.DirectSpeakerUsbipPort ?? -1);
+                }
+            }
+        }
+
+        private static bool IsWiredDualSense(DS4Device device) =>
+            device is InputDevices.DualSenseDevice &&
+            device.ConnectionType != ConnectionType.BT;
+
+        // The virtual controller's audio device appears seconds after the
+        // profile is applied, and can go away again.
+        private void WiredGameHapticsRelayChanged(int ind)
+        {
+            DS4Device device = DS4Controllers[ind];
+            if (!running || device == null || device.IsRemoving ||
+                !IsWiredDualSense(device))
+            {
+                return;
+            }
+
+            StartOrSuspendAudioHaptics(ind, device,
+                GetPlayStationFeatureOutput(ind));
+
+            // The controller can be unplugged, or the service stopped, while
+            // the line above runs on this timer thread.
+            if (!running || device.IsRemoving ||
+                !ReferenceEquals(DS4Controllers[ind], device))
+            {
+                audioHapticsService.Stop(ind);
             }
         }
 
@@ -3714,11 +3812,9 @@ namespace DS4Windows
                 }
                 else if (device is InputDevices.DualSenseDevice)
                 {
-                    microphone = dualSenseMicrophonePassthrough.IsRunningFor(
-                            Global.DualSenseMicrophoneCaptureEndpointId[index],
-                            Global.DualSenseMicrophoneOutputEndpointId[index])
-                        ? ControllerRuntimeLaneState.Ready
-                        : ControllerRuntimeLaneState.Unavailable;
+                    microphone = dualSenseMicrophonePassthrough.GetStatus(
+                        Global.DualSenseMicrophoneCaptureEndpointId[index],
+                        Global.DualSenseMicrophoneOutputEndpointId[index]);
                 }
                 else
                 {
@@ -3732,7 +3828,10 @@ namespace DS4Windows
                 audioHapticsService.GetStatus(index);
             ControllerRuntimeLaneState audioHaptics =
                 ControllerRuntimeStatusPolicy.EvaluateAudioHapticsLane(
-                    audioHapticsEnabled, nativeHapticsPath,
+                    audioHapticsEnabled,
+                    ControllerRuntimeStatusPolicy.ShouldSuspendAudioHaptics(
+                        nativeHapticsPath, IsWiredDualSense(device),
+                        audioHapticsService.IsSuspendedForNativeHaptics(index)),
                     audioHapticsStatus.Active, audioHapticsStatus.Message);
 
             return new ControllerRuntimeSignals(physicalPresent,

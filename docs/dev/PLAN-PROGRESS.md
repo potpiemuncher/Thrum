@@ -4990,3 +4990,145 @@ off", which is only written after the turn-off dialog is confirmed, and the five
 sessions since restarted straight into the virtual DualSense.
 
 Suite: **1132 passed / 0 failed** (CI filter).
+
+## 2026-12-28 — Beta 3 review: fixes merged on one branch
+
+A full review of the released 0.9.0-beta.3 (`ab439f4`), then fixes for what it
+found, in four areas (engine and profiles, audio, interface, backend and
+release), each on its own branch and merged into `fix/beta3-review`. The list is
+in `CHANGES-REVIEW.md`, the finding rows and the test plan in
+`RELEASE-READINESS.md`.
+
+**Defect origins worth remembering.**
+
+- *A setting that depends on the page having been opened.* Tray, swipe and
+  command-line profile switches only set an index and relied on a ComboBox that
+  WPF builds when its page is first shown.
+- *One live slot, two writers.* The profile editor edits the controller's live
+  slot, and Auto Profiles loaded into the same slot. `ProfileEditSession` now
+  marks the slot that is being edited.
+- *A failed read taken for an empty answer.* Found in the settings files, the
+  HidHide lists, `usbip port`, the backend census and the setup script. All of
+  them now say that they do not know, and change nothing.
+- *Numbers that start again.* A restarted backend counts its buses from 1, so an
+  old device's numbers named another controller's new device. A device now
+  carries the process id and start time of its backend.
+- *A test run on a real PC.* A window check outside the repository started the
+  installed `viiper.exe`, because opening the profile editor could start the
+  backend. The product no longer does that, and `BlockedProcessLaunches` fails a
+  test run that tries.
+
+**Negative controls.** In one area 27 bugs were put back one at a time, and each
+made at least one test fail. For the button's own lightbar colour the old
+expression was put back, and the new test failed. The rule for every area was to
+see an important test fail with the bug present; not every new test was checked
+again after the merge.
+
+**Not proven.** Anything with a controller, the elevated setup steps, the
+installer upgrade (Inno Setup is not on the development PC) and the new release
+workflow. The two-second connect time comes from reading the code; it was not
+measured with the changed backend. *(Measured and fixed below, 2026-12-28.)*
+
+Suite: **1558 passed / 0 failed** (x64 Release, no filter), from 1208.
+
+## 2026-12-28 (evening) — Backend pin moves to `usbip0980.3`: connects without the two-second wait
+
+**Defect origin.** The fork passed the name `localhost` to the driver, and since
+beta.3 Thrum starts the backend on 127.0.0.1 only. The driver tried `::1` first
+and waited about two seconds for the refusal, for every virtual controller.
+
+**Measured on the development PC** (usbip-win2 0.9.8.0, `xbox360`, median of 8):
+2,032 ms with the old pin, 1.7 ms with the change. Control: the old binary
+listening on `::1` took 2.3 ms, so the refused `::1` connection is the cause.
+
+**The first fix was not enough.** The fork release `usbip0980.2` only changed the
+host. Its check on the driver showed a second import from
+`usbip://localhost:3241`: when a backend goes away, the driver keeps trying to
+attach its devices, and an attach ends those attempts only for the same host
+name. After an upgrade with a controller connected, the same controller was
+plugged in twice 32 seconds after the old backend was stopped. `usbip0980.2` was
+never pinned and its notes point to `usbip0980.3`, which ends the attempts left
+under `localhost` before it attaches.
+
+**Negative controls.** With `localhost` put back, the fork's new test fails. In
+the upgrade test, `.2` and `.3` ran side by side: two imports with `.2`, one with
+`.3`, run twice, the second time with the published binaries.
+
+**Pins.** Digests from the fork's `SHA256SUMS.txt`, GitHub's asset records and a
+local download agree; the source archive equals commit `08b42c8`. The setup
+script needed no change, because it reads the pins from Thrum. The built
+`Thrum.exe` approves the published archive and executable through the
+`verify-file` action that setup uses, and refuses both files of `usbip0980.2`.
+
+**Not proven.** Thrum itself with this backend, setup's upgrade path, the audio
+personas and `dualshock4`. An attempt that runs at the very moment the new
+device is created could still import it once under `localhost`; not seen.
+
+Suite: **1558 passed / 0 failed** (x64 Release, no filter), unchanged.
+
+## 2026-12-28 (night) — An older backend is updated together with Thrum
+
+**Defect origin.** A new version changed only the pin. The backend is in the
+user's folder, outside the program folder, so an earlier one stayed until
+somebody ran Install / Repair, and nothing said so. The pin of the entry above
+would have reached new users only.
+
+**What changed.** One decision in C# (`ViiperInstallerPolicy.DecideBackendUpdate`)
+and one new mode of the setup script (`-BackendOnly`), with two callers: the Thrum
+installer after it replaced the files, and a notice in the main window. The table
+of who is updated is in `docs/viiper-backend-upgrade-path.md`. Neither needs
+administrator rights or touches the driver.
+
+**Found while building it.** The first version put the previous backend back when
+the new one did not answer, but not when starting it threw, for example because
+antivirus software blocked it. It then reported the old one as still in place.
+The start is now guarded, and the test covers both.
+
+**Negative controls.** Ten deliberate breaks in a throwaway copy, among them the
+defect above, a pin missing from the list of earlier ones, the driver and in-use
+checks taken out, and `nowait` on the installer entry. Every one failed the test
+meant for it.
+
+**Tried for real on the development PC**, `usbip0980.1` to `usbip0980.3` both
+times, with the published download:
+
+- "Update now", clicked by the owner: about 11 s from the click to the restart of
+  Thrum, no administrator prompt. A real DualSense connected afterwards:
+  "VIIPER created virtual DualSense controller in 0.1 s", with audio endpoints on,
+  and it detached cleanly on exit.
+- The installer, built with Inno Setup 7.1.1 with its own id and name, silent and
+  for one user: the update step took 8.5 s, exit code 0, and no `viiper.exe` was
+  left running. A repeat run with nothing to do took 1.3 s and changed nothing.
+- The script on scratch folders: no backend, the pinned one, an unknown one, and a
+  wrong archive. Nothing was replaced in any of them.
+
+**Not proven.** An all-users installation (setup elevated, the update not), an
+upgrade over a real beta.3, an offline upgrade, and a signed build.
+They are in the VM list of `RELEASE-READINESS.md`, except the last.
+
+Suite: **1575 passed / 0 failed** (x64 Release, no filter), from 1558.
+
+**Review before the merge.** The restart after "Update now" went through
+`Application.Shutdown`, where WPF ignores a Cancel. With a profile open, Cancel on
+the unsaved-changes question lost the edits, and with a controller connected
+Thrum asked whether to disconnect it and restarted whatever the answer was. The
+editor is now asked before the shutdown begins, and staying in it means no
+restart. Found by reading: the live run above had no controller connected and no
+profile open. The fix has unit tests and was not tried live.
+
+Suite: **1577 passed / 0 failed** (x64 Release, no filter).
+
+**The first GitHub runs of this branch failed; fixed before the merge.** Three
+causes, none of them in the app:
+
+- Script check: three warnings in the changed setup script.
+- Setup script tests: GitHub starts them from PowerShell 7, whose module folders
+  they handed to Windows PowerShell, so `Get-Acl` and `Get-FileHash` were missing.
+  The helper now sets the module path as the script does.
+- `DecodeIntoDoesNotAllocatePerDualShock4MicrophoneFrame`: 98,352 bytes for a
+  decoder that allocates nothing. The runtime's table of type checks had grown to
+  its last size, (4,096 + 1) x 24 + 24 bytes, on that thread. It grows once per
+  process, and the test that sees it depends on how many type checks ran before.
+  The seven tests of this kind now take the least of up to five rounds
+  (`HotPathAllocation`). Control: 32 bytes added to every call of the decoder and
+  of the speaker resampler are reported as 320,000 and 32,000 bytes.

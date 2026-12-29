@@ -65,6 +65,7 @@ namespace DS4Windows
         private const string VerbUsbipDecision = "usbip-decision";
         private const string VerbValidateInstalled = "validate-installed";
         private const string VerbAutostart = "autostart";
+        private const string VerbBackendDecision = "backend-decision";
 
         /// <summary>
         /// Runs one verb. <paramref name="args"/> is everything after the
@@ -118,6 +119,8 @@ namespace DS4Windows
                     return ValidateInstalled(output);
                 case VerbAutostart:
                     return PlanAutostart(args, output);
+                case VerbBackendDecision:
+                    return DecideBackend(args, output);
                 default:
                     output.Add("error=unknown verb");
                     output.Add("log=Installer policy was asked for an unknown " +
@@ -260,7 +263,7 @@ namespace DS4Windows
         /// ask Windows about the signature. Everything judgemental happens in
         /// <see cref="ViiperInstallerPolicy"/>.
         /// </summary>
-        private static ViiperDownloadObservation Observe(string path,
+        internal static ViiperDownloadObservation Observe(string path,
             bool requireAuthenticode)
         {
             // Base name only: the observation is quoted verbatim in reports
@@ -391,6 +394,31 @@ namespace DS4Windows
                 ViiperUsbipInstallAction.RefuseUnrecognisedInstall
                 ? ExitRefused
                 : ExitDecided;
+        }
+
+        /// <summary>
+        /// Whether a backend-only run may replace the installed backend. Read
+        /// again here rather than taken from the caller: the installer and the
+        /// app looked before this script started.
+        /// </summary>
+        private static int DecideBackend(IReadOnlyList<string> args,
+            List<string> output)
+        {
+            string path = ReadOption(args, "--path");
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                output.Add("error=missing path");
+                output.Add("log=Installer policy was asked about a backend " +
+                    "without being told where it is.");
+                return ExitCouldNotRun;
+            }
+
+            ViiperInstallerDecision<ViiperBackendUpdateAction> decision =
+                ViiperBackendUpdate.Inspect(path, HasFlag(args, "--unattended"));
+            output.Add("action=" + decision.Action);
+            output.Add("summary=" + Sanitize(decision.Summary));
+            AppendLog(output, decision.Lines);
+            return ExitDecided;
         }
 
         /// <summary>

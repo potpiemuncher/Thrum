@@ -50,8 +50,15 @@ namespace DS4WinWPF
 
         //private Dictionary<string, AutoProfileEntity> autoProfileDict;
 
+        /// <summary>
+        /// The list the app uses, so that renaming a profile can update its
+        /// rules. Null until the Auto Profiles page exists.
+        /// </summary>
+        internal static AutoProfileHolder Current { get; private set; }
+
         public AutoProfileHolder()
         {
+            Current = this;
             autoProfileColl = new ObservableCollection<AutoProfileEntity>();
             //autoProfileDict = new Dictionary<string, AutoProfileEntity>();
             Load();
@@ -67,43 +74,34 @@ namespace DS4WinWPF
 
             // A file that could not be read used to load as an empty list with no
             // message, and the next rule edit saved the empty list over it.
-            if (!TryLoadFrom(configFile, out string error) &&
-                !SettingsFileRecovery.TryRestoreFromBackup(configFile,
-                    "The Auto Profiles list (Auto Profiles.xml)",
-                    backup => TryLoadFrom(backup, out _)))
+            if (SettingsFileRecovery.Load(configFile,
+                    "The Auto Profiles list (Auto Profiles.xml)", Parse,
+                    setAsideDamaged: false, out string error) == SettingsFileStatus.Damaged)
             {
                 AppLogger.LogToGui($"Auto Profiles.xml could not be read, so no auto-profile rules were loaded: {error}", true);
             }
         }
 
-        private bool TryLoadFrom(string path, out string error)
+        private void Parse(string text)
         {
-            error = null;
             XmlSerializer serializer = new XmlSerializer(typeof(AutoProfilesDTO));
-            try
+            using StringReader sr = new StringReader(text);
+            AutoProfilesDTO dto = serializer.Deserialize(sr) as AutoProfilesDTO;
+            lock (_colLockobj)
             {
-                using StreamReader sr = new StreamReader(path);
-                AutoProfilesDTO dto = serializer.Deserialize(sr) as AutoProfilesDTO;
-                lock (_colLockobj)
-                {
-                    autoProfileColl.Clear();
-                }
+                autoProfileColl.Clear();
+            }
 
-                dto.MapTo(this);
-                return true;
-            }
-            catch (Exception ex) when (ex is InvalidOperationException ||
-                ex is XmlException || ex is IOException ||
-                ex is UnauthorizedAccessException)
-            {
-                error = ex.InnerException?.Message ?? ex.Message;
-                return false;
-            }
+            dto.MapTo(this);
         }
 
         public bool Save(string m_Profile)
         {
             bool saved = true;
+            if (!SettingsFileRecovery.MaySave(m_Profile))
+            {
+                return false;
+            }
 
             string output_path = m_Profile;
             string testStr = string.Empty;
@@ -144,6 +142,8 @@ namespace DS4WinWPF
             catch (Exception e) when (e is UnauthorizedAccessException || e is IOException)
             {
                 saved = false;
+                DS4Windows.AppLogger.LogToGui(
+                    $"Could not save the Auto Profiles rules: {e.Message}", true);
             }
 
             return saved;

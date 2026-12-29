@@ -34,6 +34,11 @@ namespace DS4Windows
     /// same publisher as Thrum.exe; otherwise it is not run at all, with a
     /// plain explanation instead of PowerShell's.</para>
     ///
+    /// <para>This does not cover everything that runs elevated: the script
+    /// starts Thrum.exe to check its downloads, and that loads Thrum.dll and
+    /// other files from the same folder without a check. Closing this needs a
+    /// signed list of file digests from the release build.</para>
+    ///
     /// <para>Under <c>AllSigned</c>, PowerShell asks once whether to run
     /// software from a publisher the user has not trusted yet, and its default
     /// answer is "Do not run". The setup window therefore says what to answer
@@ -98,22 +103,37 @@ namespace DS4Windows
         }
 
         /// <summary>powershell.exe arguments for a launch <paramref name="decision"/> allows.</summary>
-        internal static string Arguments(Decision decision, string scriptPath)
+        /// <param name="backendOnly">Update the backend and leave the driver alone.</param>
+        /// <param name="unattended">
+        /// Nobody sees the window: a question PowerShell or the script would
+        /// ask ends the run instead of waiting for ever.
+        /// </param>
+        internal static string Arguments(Decision decision, string scriptPath,
+            bool backendOnly = false, bool unattended = false)
         {
+            string switches = "-NoPause" +
+                (backendOnly ? " -BackendOnly" : string.Empty) +
+                (unattended ? " -Unattended" : string.Empty);
+            string host = "-NoProfile " +
+                (unattended ? "-NonInteractive " : string.Empty) +
+                "-ExecutionPolicy ";
             if (decision.ExecutionPolicy != SignedPolicy)
             {
-                return $"-NoProfile -ExecutionPolicy {decision.ExecutionPolicy} -File \"{scriptPath}\" -NoPause";
+                return $"{host}{decision.ExecutionPolicy} -File \"{scriptPath}\" {switches}";
             }
 
             // The execution policy governs script files, not this command
             // text, so the explanation prints before the publisher prompt and
             // a refusal is shown instead of the window closing on it.
+            // The module path comes first: the script sets it too, but by then
+            // Write-Host would have loaded its module through the user's.
             string command =
+                "$env:PSModulePath = \"$PSHOME\\Modules\"\n" +
                 "$ErrorActionPreference = 'Stop'\n" +
                 $"Write-Host 'Windows PowerShell may ask whether to run software from {Quote(decision.Publisher)}. Type R (Run once) or A (Always run), then press Enter.'\n" +
                 "Write-Host ''\n" +
                 "try {\n" +
-                $"    & '{Quote(scriptPath)}' -NoPause\n" +
+                $"    & '{Quote(scriptPath)}' {switches}\n" +
                 "    exit $LASTEXITCODE\n" +
                 "}\n" +
                 "catch {\n" +
@@ -123,7 +143,7 @@ namespace DS4Windows
                 "    exit 1\n" +
                 "}\n";
             string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
-            return $"-NoProfile -ExecutionPolicy {SignedPolicy} -EncodedCommand {encoded}";
+            return $"{host}{SignedPolicy} -EncodedCommand {encoded}";
         }
 
         // Inside a single-quoted PowerShell string only the quote is special;

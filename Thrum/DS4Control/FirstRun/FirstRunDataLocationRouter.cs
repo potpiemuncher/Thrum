@@ -40,7 +40,8 @@ namespace DS4Windows
 
         public void ShowCannotDeleteOldSettings() =>
             System.Windows.MessageBox.Show(
-                "Cannot Delete old settings, please manaully delete",
+                "Some old settings could not be deleted. Close other programs that may be using them, " +
+                $"then delete Profiles.xml, Auto Profiles.xml and the Profiles folder in {ExeDirectoryPath} yourself.",
                 ProductInfo.ProductName);
     }
 
@@ -111,17 +112,16 @@ namespace DS4Windows
         {
             if (multipleSaveSpots && !keepExistingSettings)
             {
-                try
-                {
-                    operations.DeleteDirectory(Path.Combine(
-                        operations.ExeDirectoryPath, "Profiles"),
-                        recursive: true);
-                    operations.DeleteFile(Path.Combine(
-                        operations.ExeDirectoryPath, "Profiles.xml"));
-                    operations.DeleteFile(Path.Combine(
-                        operations.ExeDirectoryPath, "Auto Profiles.xml"));
-                }
-                catch (UnauthorizedAccessException)
+                // Each on its own: a missing Profiles folder used to throw out of
+                // the wizard before Auto Profiles.xml was deleted, so the next
+                // start asked again and failed again.
+                bool clean = TryDelete(() => operations.DeleteDirectory(Path.Combine(
+                    operations.ExeDirectoryPath, "Profiles"), recursive: true));
+                clean &= TryDelete(() => operations.DeleteFile(Path.Combine(
+                    operations.ExeDirectoryPath, "Profiles.xml")));
+                clean &= TryDelete(() => operations.DeleteFile(Path.Combine(
+                    operations.ExeDirectoryPath, "Auto Profiles.xml")));
+                if (!clean)
                 {
                     operations.ShowCannotDeleteOldSettings();
                 }
@@ -133,6 +133,25 @@ namespace DS4Windows
             }
 
             operations.SaveWhere(operations.AppDataPath);
+        }
+
+        private static bool TryDelete(Action delete)
+        {
+            try
+            {
+                delete();
+                return true;
+            }
+            catch (Exception ex) when (ex is DirectoryNotFoundException ||
+                ex is FileNotFoundException)
+            {
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException ||
+                ex is UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
 
         // First run is inferred from Auto Profiles.xml, so the wizard also

@@ -486,29 +486,12 @@ namespace DS4WinWPF.DS4Forms
             AudioHapticsRuntimeStatus runtime =
                 Program.rootHub.GetAudioHapticsStatus(deviceIndex);
 
-            // Capture, the level meter and this status are all independent of
-            // whether anything reaches the controller. Audio-derived haptics
-            // for SystemAudio/Endpoint sources can reach the pad either through
-            // the virtual output device (ViiperOutDevice patches
-            // ApplyAudioHapticsToGameReport into the feedback report) or
-            // directly over Bluetooth via the haptics streamer. When neither
-            // route is available the feature produces silence while looking
-            // entirely healthy — report that with a specific reason so the
-            // user knows what to change.
-            if (runtime.Active && !runtime.WiredOutputActive &&
-                !AudioHapticsOutputPathAvailable())
-            {
-                statusText.Text = "Capturing, but not reaching the controller";
-                sourceStatusText.Text = SourceDisplayName(settings) +
-                    AudioHapticsBlockerReason(settings);
-                statusDot.Fill = FindBrush("WarningColor", Brushes.Goldenrod);
-                return;
-            }
-
-            statusText.Text = runtime.Active && runtime.WiredOutputActive
-                ? runtime.Message
-                : runtime.Active && !settings.AutomaticGameDetection
-                    ? "Active" : runtime.Message;
+            // The service reports itself active only while it has its own route
+            // to the controller, over Bluetooth or USB. Guessing the route
+            // here from the profile's virtual output called direct Bluetooth
+            // haptics broken, and called an Xbox 360 output, which carries no
+            // haptics, a working route.
+            statusText.Text = StatusText(runtime, settings.GainPercent);
             statusDot.Fill = runtime.Error
                 ? FindBrush("WarningColor", Brushes.Goldenrod)
                 : runtime.Active
@@ -516,74 +499,11 @@ namespace DS4WinWPF.DS4Forms
                     : FindBrush("AccentColor", Brushes.DodgerBlue);
         }
 
-        /// <summary>
-        /// Whether audio-derived haptics can reach the controller for this slot.
-        /// The Bluetooth haptics streamer serves SystemAudio and Endpoint
-        /// sources directly over the BT link; the virtual output device serves
-        /// all sources by patching <c>ApplyAudioHapticsToGameReport</c> into
-        /// the feedback report on the way to the pad.
-        ///
-        /// <para>Reads the array directly rather than through
-        /// <c>OutputSlotManager.GetOutSlotDevice</c>, whose unsynchronised
-        /// dictionary lookup can spin against a concurrent plug or removal.</para>
-        /// </summary>
-        private bool AudioHapticsOutputPathAvailable()
-        {
-            // The physical USB route is represented by the runtime status.
-            // This fallback only decides whether a non-wired route exists.
-            // Bluetooth haptics streamer is active (works when the pad is
-            // connected over Bluetooth and the source is SystemAudio or
-            // Endpoint — AppSession and ControllerAudio are not served).
-            DualSenseDevice ds = Program.rootHub?.DS4Controllers[deviceIndex]
-                as DualSenseDevice;
-            if (ds?.HapticsStreamer?.Active == true) return true;
-
-            // Fall back to the legacy virtual-output path.
-            OutputDevice[] outputs = Program.rootHub?.outputDevices;
-            return outputs != null &&
-                deviceIndex >= 0 && deviceIndex < outputs.Length &&
-                outputs[deviceIndex] != null;
-        }
-
-        /// <summary>
-        /// Returns a short phrase explaining why audio haptics cannot reach
-        /// the controller when <see cref="AudioHapticsOutputPathAvailable"/>
-        /// returns false. The caller appends it to the source display name.
-        /// </summary>
-        private string AudioHapticsBlockerReason(
-            AudioHapticsProfileSettings settings)
-        {
-            // Unsupported source types cannot be served by the Bluetooth
-            // streamer (it captures a render endpoint, not AppSession).
-            if (settings.Source == AudioHapticsSourceKind.AppSession ||
-                settings.Source == AudioHapticsSourceKind.ControllerAudio)
-            {
-                return " - unsupported source";
-            }
-
-            DualSenseDevice ds = Program.rootHub?.DS4Controllers[deviceIndex]
-                as DualSenseDevice;
-            if (ds == null)
-            {
-                // Not a DualSense, so the Bluetooth streamer never applies and
-                // the virtual output device is the only route.
-                return " - needs virtual controller output";
-            }
-
-            // Not "pad on USB": ConnectionType also covers the wireless
-            // dongle, and naming the wrong transport in the one place built to
-            // stop this page overclaiming would be its own small dishonesty.
-            if (ds.ConnectionType != ConnectionType.BT)
-            {
-                return " - Bluetooth haptics need a Bluetooth link";
-            }
-
-            // Bluetooth, and the source is one the streamer serves, so this is
-            // the route that should be carrying it and something stopped it -
-            // say that rather than pointing at the virtual output device the
-            // user does not need.
-            return " - Bluetooth haptics not running";
-        }
+        internal static string StatusText(AudioHapticsRuntimeStatus runtime,
+            int gainPercent) =>
+            runtime.Active && gainPercent <= 0
+                ? "On, but the gain is 0%"
+                : runtime.Message;
 
         private static string SourceDisplayName(AudioHapticsProfileSettings settings) => settings.Source switch
         {

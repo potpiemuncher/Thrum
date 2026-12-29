@@ -26,7 +26,6 @@ using System.IO.MemoryMappedFiles;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -186,7 +185,14 @@ namespace DS4WinWPF
             // Create the Event handle
             try
             {
-                threadComEvent = CreateSingleAppComEvent();
+                if (!SingleInstance.TryClaim(SingleAppComEventName, out threadComEvent))
+                {
+                    // Another copy started at the same moment and was first. It
+                    // has been told to come forward.
+                    runShutdown = false;
+                    Current.Shutdown();
+                    return;
+                }
             }
             catch (UnauthorizedAccessException)
             {
@@ -319,7 +325,10 @@ namespace DS4WinWPF
             if (firstRun)
             {
                 logger.Info("No config found. Creating default config");
-                AttemptSave();
+                if (!AttemptSave())
+                {
+                    return;
+                }
 
                 // First run is inferred from a marker file, so it can also be
                 // true over surviving settings (marker deleted, or present in
@@ -356,16 +365,10 @@ namespace DS4WinWPF
             skipSave = false;
 
             StartupDiag(logger, "Global.LoadActions begin");
-            if (!DS4Windows.Global.LoadActions())
-            {
-                StartupDiag(logger, "Global.LoadActions failed; CreateStdActions begin");
-                DS4Windows.Global.CreateStdActions();
-                StartupDiag(logger, "CreateStdActions end");
-            }
-            else
-            {
-                StartupDiag(logger, "Global.LoadActions end success");
-            }
+            // This used to append "Disconnect Controller" to every profile file
+            // when the actions could not be loaded, again at each launch.
+            bool actionsLoaded = DS4Windows.Global.LoadActions();
+            StartupDiag(logger, $"Global.LoadActions end loaded={actionsLoaded}");
 
             // Have app use selected culture
             SetUICulture(DS4Windows.Global.UseLang);
@@ -385,22 +388,6 @@ namespace DS4WinWPF
             StartupDiag(logger, "MainWindow.Show end");
             window.IsInitialShow = false;
             DS4Windows.ViiperSetupManager.AllowRestartAfterSetup();
-            string settingsNotice = DS4Windows.SettingsFileRecovery.TakePendingNotice();
-            if (settingsNotice != null)
-            {
-                if (window.IsVisible)
-                {
-                    MessageBox.Show(window, settingsNotice,
-                        DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
-                }
-                else
-                {
-                    MessageBox.Show(settingsNotice,
-                        DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
-                }
-            }
 
             // Set up hooks for IPC command calls
             HwndSource source = PresentationSource.FromVisual(window) as HwndSource;
@@ -426,6 +413,25 @@ namespace DS4WinWPF
             StartupDiag(logger, "MainWindow.LateChecks begin");
             window.LateChecks(parser);
             StartupDiag(logger, "MainWindow.LateChecks returned");
+
+            // Last: the controllers used to stay off until this was answered,
+            // which nobody does when the app starts with Windows.
+            string settingsNotice = DS4Windows.SettingsFileRecovery.TakePendingNotice();
+            if (settingsNotice != null)
+            {
+                if (window.IsVisible)
+                {
+                    MessageBox.Show(window, settingsNotice,
+                        DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+                else
+                {
+                    MessageBox.Show(settingsNotice,
+                        DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+            }
         }
 
         private Logger InitializeStartupLogger(bool firstRun)
@@ -685,29 +691,6 @@ namespace DS4WinWPF
             }
         }
 
-        private static EventWaitHandle CreateSingleAppComEvent()
-        {
-            EventWaitHandleSecurity security = new EventWaitHandleSecurity();
-            EventWaitHandleRights appRights = EventWaitHandleRights.Synchronize |
-                EventWaitHandleRights.Modify |
-                EventWaitHandleRights.ReadPermissions;
-
-            SecurityIdentifier authenticatedUsersSid = new SecurityIdentifier(
-                WellKnownSidType.AuthenticatedUserSid, null);
-            security.AddAccessRule(new EventWaitHandleAccessRule(authenticatedUsersSid,
-                appRights, AccessControlType.Allow));
-
-            SecurityIdentifier currentUserSid = WindowsIdentity.GetCurrent().User;
-            if (currentUserSid != null)
-            {
-                security.AddAccessRule(new EventWaitHandleAccessRule(currentUserSid,
-                    EventWaitHandleRights.FullControl, AccessControlType.Allow));
-            }
-
-            return EventWaitHandleAcl.Create(false, EventResetMode.ManualReset,
-                SingleAppComEventName, out _, security);
-        }
-
         private void App_DispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
         {
             //Debug.WriteLine("App Crashed");
@@ -729,7 +712,7 @@ namespace DS4WinWPF
                 Directory.CreateDirectory(DS4Windows.Global.appdatapath + @"\Logs\");
                 //Directory.CreateDirectory(DS4Windows.Global.appdatapath + @"\Macros\");
             }
-            catch (UnauthorizedAccessException)
+            catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
             {
                 result = false;
             }
@@ -758,29 +741,28 @@ namespace DS4WinWPF
             }
         }
 
-        private void AttemptSave()
+        /// <returns>False when the settings cannot be written. The app is closing
+        /// then and startup must stop: it used to go on without a settings folder
+        /// and crash.</returns>
+        private bool AttemptSave()
         {
             if (!DS4Windows.Global.Save()) //if can't write to file
             {
-                if (MessageBox.Show("Cannot write at current location\nCopy Settings to appdata?", DS4Windows.ProductInfo.ProductName,
+                if (string.Equals(DS4Windows.Global.appdatapath,
+                    DS4Windows.Global.appDataPpath, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Already the folder a copy would go to.
+                    MessageBox.Show($"{DS4Windows.ProductInfo.ProductName} cannot save its settings in {DS4Windows.Global.appdatapath}. Check that the folder is not read-only and that no other program is using Profiles.xml there. {DS4Windows.ProductInfo.ProductName} will now close.",
+                        DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                else if (MessageBox.Show("Cannot write at current location\nCopy Settings to appdata?", DS4Windows.ProductInfo.ProductName,
                     MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
                 {
-                    try
-                    {
-                        Directory.CreateDirectory(DS4Windows.Global.appDataPpath);
-                        File.Copy(DS4Windows.Global.exedirpath + "\\Profiles.xml",
-                            DS4Windows.Global.appDataPpath + "\\Profiles.xml");
-                        File.Copy(DS4Windows.Global.exedirpath + "\\Auto Profiles.xml",
-                            DS4Windows.Global.appDataPpath + "\\Auto Profiles.xml");
-                        Directory.CreateDirectory(DS4Windows.Global.appDataPpath + "\\Profiles");
-                        foreach (string s in Directory.GetFiles(DS4Windows.Global.exedirpath + "\\Profiles"))
-                        {
-                            File.Copy(s, DS4Windows.Global.appDataPpath + "\\Profiles\\" + Path.GetFileName(s));
-                        }
-                    }
-                    catch { }
-                    MessageBox.Show($"Copy complete, please relaunch {DS4Windows.ProductInfo.ProductName} and remove settings from Program Directory",
-                        DS4Windows.ProductInfo.ProductName);
+                    bool copied = DS4Windows.UnwritableSettingsCopy.Run(
+                        DS4Windows.Global.exedirpath, DS4Windows.Global.appDataPpath,
+                        out string message);
+                    MessageBox.Show(message, DS4Windows.ProductInfo.ProductName, MessageBoxButton.OK,
+                        copied ? MessageBoxImage.Information : MessageBoxImage.Warning);
                 }
                 else
                 {
@@ -788,11 +770,12 @@ namespace DS4WinWPF
                         DS4Windows.ProductInfo.ProductName);
                 }
 
-                DS4Windows.Global.appdatapath = null;
                 skipSave = true;
                 Current.Shutdown();
-                return;
+                return false;
             }
+
+            return true;
         }
 
         private void CheckOptions(ArgumentParser parser)
@@ -846,6 +829,15 @@ namespace DS4WinWPF
                 runShutdown = false;
                 exitApp = true;
                 Current.Shutdown(policyExitCode);
+            }
+            else if (parser.ViiperBackendUpdate)
+            {
+                // The installer, as the signed-in user, never elevated. Also
+                // before the ControlService and any window.
+                int updateExitCode = DS4Windows.ViiperBackendUpdate.RunForInstaller();
+                runShutdown = false;
+                exitApp = true;
+                Current.Shutdown(updateExitCode);
             }
             else if (parser.ReenableDevice)
             {
@@ -1195,7 +1187,7 @@ namespace DS4WinWPF
         {
             DS4Windows.ViiperOutDevice.ShutdownInProgress = true;
             logHolder?.Logger?.Info($"User Session Ending ({e.ReasonSessionEnding})");
-            CleanShutdown();
+            CleanShutdown(budget: ShutdownBudget.SessionEnd);
         }
 
         // SessionEnding runs the shutdown and WPF then raises Exit, which ran it
@@ -1203,8 +1195,10 @@ namespace DS4WinWPF
         // threw, and the crash notice appeared while Windows was signing out.
         private int cleanShutdownStarted;
 
-        private void CleanShutdown(bool exitIfTimedOut = true)
+        private void CleanShutdown(bool exitIfTimedOut = true,
+            ShutdownBudget budget = null)
         {
+            budget ??= ShutdownBudget.AppExit;
             if (runShutdown &&
                 Interlocked.Exchange(ref cleanShutdownStarted, 1) == 0)
             {
@@ -1214,6 +1208,14 @@ namespace DS4WinWPF
                 bool shutdownTimedOut = false;
                 // Phase timings (verbose logging only) for slow sign-outs.
                 Stopwatch shutdownWatch = Stopwatch.StartNew();
+
+                // First, while there is certainly time. This used to come after
+                // the controllers and the backend, which can take longer than
+                // Windows waits at sign-out, so the session's changes were lost.
+                SaveSettingsForShutdown();
+                DS4Windows.ControlService.StartupDiag(
+                    $"Shutdown: settings saved after {shutdownWatch.ElapsedMilliseconds} ms");
+
                 if (rootHub != null)
                 {
                     Task shutdownTask = Task.Run(() =>
@@ -1239,12 +1241,12 @@ namespace DS4WinWPF
                     bool finished;
                     try
                     {
-                        finished = shutdownTask.Wait(TimeSpan.FromSeconds(8));
+                        finished = shutdownTask.Wait(budget.ServiceStop);
                     }
                     catch (AggregateException ex)
                     {
-                        // The rest of the shutdown (backend stop decision, settings
-                        // save, single-instance release, log flush) must still run.
+                        // The rest of the shutdown (backend stop decision,
+                        // single-instance release, log flush) must still run.
                         logHolder?.Logger?.Error(
                             "Stopping the controller service failed during shutdown: " +
                             ex.GetBaseException());
@@ -1276,7 +1278,7 @@ namespace DS4WinWPF
                 // pull the USB-IP peer out from under a device that is still
                 // attached. Skipped entirely when the teardown above timed out,
                 // because then we do not know that it finished.
-                if (!shutdownTimedOut)
+                if (!shutdownTimedOut && budget.StopsBackend)
                 {
                     try
                     {
@@ -1293,14 +1295,6 @@ namespace DS4WinWPF
                 DS4Windows.ControlService.StartupDiag(
                     $"Shutdown: backend handled after {shutdownWatch.ElapsedMilliseconds} ms");
 
-                if (!skipSave)
-                {
-                    DS4Windows.Global.Save();
-                }
-
-                DS4Windows.ControlService.StartupDiag(
-                    $"Shutdown: settings saved after {shutdownWatch.ElapsedMilliseconds} ms");
-
                 // Reset timer
                 DS4Windows.Util.timeEndPeriod(1);
 
@@ -1308,7 +1302,7 @@ namespace DS4WinWPF
                 if (threadComEvent != null)
                 {
                     threadComEvent.Set();  // signal the other instance.
-                    if (testThread != null && !testThread.Join(2000))
+                    if (testThread != null && !testThread.Join(budget.SingleInstanceThread))
                     {
                         shutdownTimedOut = true;
                         logHolder?.Logger?.Warn("Timed out waiting for single-instance worker thread to exit.");
@@ -1336,6 +1330,39 @@ namespace DS4WinWPF
                 {
                     Environment.Exit(0);
                 }
+            }
+        }
+
+        // A failed save must not stop the controllers and virtual pads from
+        // being released.
+        private void SaveSettingsForShutdown()
+        {
+            if (skipSave)
+            {
+                return;
+            }
+
+            try
+            {
+                // A crash can bring us here on another thread.
+                if (Dispatcher.CheckAccess())
+                {
+                    (MainWindow as DS4Forms.MainWindow)?.SavePendingQuickSettings();
+                }
+            }
+            catch (Exception ex)
+            {
+                logHolder?.Logger?.Error(
+                    "Could not save the last quick settings on exit: " + ex);
+            }
+
+            try
+            {
+                DS4Windows.Global.Save();
+            }
+            catch (Exception ex)
+            {
+                logHolder?.Logger?.Error("Could not save settings on exit: " + ex);
             }
         }
 

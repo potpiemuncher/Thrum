@@ -536,10 +536,10 @@ namespace DS4WinWPF.DS4Forms.ViewModels
 
         public bool UseDs3PitchRollSim
         {
-            get => Global.UseDs3PitchRollSim;
+            get => Global.UseDs3PitchRollSim[device];
             set
             {
-                if (Global.UseDs3PitchRollSim != value)
+                if (Global.UseDs3PitchRollSim[device] != value)
                 {
                     HasUseDs3PitchRollSimChanged = true;
                 }
@@ -547,7 +547,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                 {
                     HasUseDs3PitchRollSimChanged = false;
                 }
-                Global.UseDs3PitchRollSim = value;
+                Global.UseDs3PitchRollSim[device] = value;
             }
         }
 

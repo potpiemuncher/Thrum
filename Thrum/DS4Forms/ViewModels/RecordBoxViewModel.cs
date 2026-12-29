@@ -382,19 +382,29 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             }
         }
 
+        /// <summary>
+        /// The controller whose buttons are recorded: the one being edited, or
+        /// the first one connected when a profile is edited without one.
+        /// </summary>
+        internal static int RecordingSlot(int editedSlot, DS4Device[] controllers) =>
+            editedSlot < ControlService.CURRENT_DS4_CONTROLLER_LIMIT
+                ? editedSlot
+                : Math.Max(0, Array.FindIndex(controllers, dev => dev != null));
+
         public void ProcessDS4Tick()
         {
-            if (Program.rootHub.DS4Controllers[0] != null)
+            int slot = RecordingSlot(deviceNum, Program.rootHub.DS4Controllers);
+            if (Program.rootHub.DS4Controllers[slot] != null)
             {
-                DS4Device dev = Program.rootHub.DS4Controllers[0];
+                DS4Device dev = Program.rootHub.DS4Controllers[slot];
                 DS4State cState = dev.getCurrentStateRef();
-                DS4Windows.Mouse tp = Program.rootHub.touchPad[0];
+                DS4Windows.Mouse tp = Program.rootHub.touchPad[slot];
                 for (DS4Controls dc = DS4Controls.LXNeg; dc < DS4Controls.Mute; dc++)
                 {
                     int macroValue = Global.macroDS4Values[dc];
                     ds4InputMap.TryGetValue((int)dc, out bool isdown);
                     keysdownMap.TryGetValue(macroValue, out bool outputExists);
-                    if (!isdown && Mapping.GetBoolMappingExternal(0, dc, cState, null, tp))
+                    if (!isdown && Mapping.GetBoolMappingExternal(slot, dc, cState, null, tp))
                     {
                         MacroStep step = new MacroStep(macroValue, MacroParser.macroInputNames[macroValue],
                                 MacroStep.StepType.ActDown, MacroStep.StepOutput.Button);
@@ -405,7 +415,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                             keysdownMap.Add(macroValue, true);
                         }
                     }
-                    else if (isdown && !Mapping.GetBoolMappingExternal(0, dc, cState, null, tp))
+                    else if (isdown && !Mapping.GetBoolMappingExternal(slot, dc, cState, null, tp))
                     {
                         MacroStep step = new MacroStep(macroValue, MacroParser.macroInputNames[macroValue],
                                 MacroStep.StepType.ActUp, MacroStep.StepOutput.Button);

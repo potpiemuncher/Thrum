@@ -614,6 +614,25 @@ namespace DS4WinWPF.DS4Control.DTOXml
         } = BackingStore.DEFAULT_OSC_SERV_PORT;
 
         [XmlIgnore]
+        public bool? OSCServerOpenToNetwork
+        {
+            get; private set;
+        }
+
+        [XmlElement("OSCServerOpenToNetwork")]
+        public string OSCServerOpenToNetworkString
+        {
+            get => OSCServerOpenToNetwork?.ToString();
+            set
+            {
+                if (bool.TryParse(value, out bool temp))
+                {
+                    OSCServerOpenToNetwork = temp;
+                }
+            }
+        }
+
+        [XmlIgnore]
         public bool UseOSCSender
         {
             get; private set;
@@ -880,7 +899,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
         }
         public bool ShouldSerializeCustomLed7String()
         {
-            return Global.MAX_DS4_CONTROLLER_COUNT > 7;
+            return Global.MAX_DS4_CONTROLLER_COUNT >= 7;
         }
 
         [XmlIgnore]
@@ -971,6 +990,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             AppTheme = source.useCurrentTheme;
             UseOSCServer = source.useOSCServ;
             OSCServerPort = source.oscServPort;
+            OSCServerOpenToNetwork = source.oscServOpenToNetwork;
             InterpretingOscMonitoring = source.interpretingOscMonitoring;
             UseOSCSender = source.useOSCSend;
             OSCSenderPort = source.oscSendPort;
@@ -1075,6 +1095,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             destination.useCurrentTheme = AppTheme;
             destination.useOSCServ = UseOSCServer;
             destination.oscServPort = OSCServerPort;
+            destination.oscServOpenToNetwork = OSCServerOpenToNetwork;
             destination.interpretingOscMonitoring = InterpretingOscMonitoring;
             destination.useOSCSend = UseOSCSender;
             destination.oscSendPort = OSCSenderPort;

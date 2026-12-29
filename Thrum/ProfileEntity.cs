@@ -68,26 +68,46 @@ namespace DS4WinWPF
         /// </summary>
         public override string ToString() => name;
 
-        public void DeleteFile()
+        /// <returns>False when the file could not be deleted.</returns>
+        public bool DeleteFile()
         {
             if (!string.IsNullOrWhiteSpace(name))
             {
                 string filepath = DS4Windows.Global.appdatapath + @"\Profiles\" + name + ".xml";
                 if (File.Exists(filepath))
                 {
-                    File.Delete(filepath);
+                    try
+                    {
+                        File.Delete(filepath);
+                    }
+                    catch (Exception ex) when (ex is IOException ||
+                        ex is UnauthorizedAccessException)
+                    {
+                        // Nothing above this handles it, so a file held by
+                        // another program closed the app.
+                        DS4Windows.AppLogger.LogToGui($"The profile \"{name}\" could not be deleted. Another program may be using it. ({ex.Message})", true);
+                        return false;
+                    }
+
                     ProfileDeleted?.Invoke(this, EventArgs.Empty);
                 }
             }
+
+            return true;
         }
 
-        public void SaveProfile(int deviceNum)
+        /// <returns>False when the profile has no name or could not be
+        /// written.</returns>
+        public bool SaveProfile(int deviceNum)
         {
-            if (!string.IsNullOrWhiteSpace(name))
+            if (string.IsNullOrWhiteSpace(name))
             {
-                DS4Windows.Global.SaveProfile(deviceNum, name);
-                DS4Windows.Global.CacheExtraProfileInfo(deviceNum);
+                return false;
             }
+
+            bool saved = DS4Windows.Global.SaveProfile(deviceNum, name);
+            DS4Windows.Global.CacheExtraProfileInfo(deviceNum);
+            return saved;
         }
 
         public void FireSaved()
@@ -95,20 +115,26 @@ namespace DS4WinWPF
             ProfileSaved?.Invoke(this, EventArgs.Empty);
         }
 
-        public void RenameProfile(string newProfileName)
+        /// <summary>
+        /// Renames the profile and every reference to it.
+        /// </summary>
+        /// <returns>Null, or a message for the user when something went wrong.
+        /// The message is in the log as well.</returns>
+        public string RenameProfile(string newProfileName)
         {
-            string oldFilePath = Path.Combine(DS4Windows.Global.appdatapath,
-                "Profiles", $"{name}.xml");
-
-            string newFilePath = Path.Combine(DS4Windows.Global.appdatapath,
-                "Profiles", $"{newProfileName}.xml");
-
-            if (File.Exists(oldFilePath) && !File.Exists(newFilePath))
+            if (ProfileRenamer.Rename(name, newProfileName,
+                AutoProfileHolder.Current, out string problem))
             {
-                File.Move(oldFilePath, newFilePath);
                 // Send NameChanged event so controls get updated with new name
                 Name = newProfileName;
             }
+
+            if (problem != null)
+            {
+                DS4Windows.AppLogger.LogToGui(problem, true);
+            }
+
+            return problem;
         }
     }
 }

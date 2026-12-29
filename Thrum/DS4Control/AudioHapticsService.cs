@@ -14,6 +14,7 @@ using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -318,6 +319,8 @@ namespace DS4Windows
             private const long PacketIntervalNumerator =
                 FramesPerPacket * 10000000L;
             private const int TelemetryIntervalMilliseconds = 5000;
+            private const string UsbOutputMissingMessage =
+                "No four-channel physical DualSense audio endpoint was found for USB haptics.";
 
             private readonly int slot;
             private readonly DualSenseDevice device;
@@ -388,6 +391,10 @@ namespace DS4Windows
             private int bluetoothTransportReady;
             private int usbTransportReady;
             private string usbOutputFailureMessage;
+            // Set while the controller's USB audio device is not there yet.
+            private long usbOutputMissingSince = -1;
+            private long nextUsbOutputAttempt;
+            private int usbOutputAttempts;
 
             public SlotRuntime(int slot, DualSenseDevice device,
                 AudioHapticsProfileSettings settings, OutContType outputType,
@@ -544,10 +551,18 @@ namespace DS4Windows
                 if (activeSettings.Source ==
                     AudioHapticsSourceKind.ControllerAudio)
                 {
-                    endpoint = DualSenseAudioPassthrough.FindActiveGameAudioEndpoint(
-                        enumerator, null,
-                        DualSenseAudioPassthrough.GetEndpointKind(outputType),
-                        controllerAudioUsbipPort);
+                    // With a wired controller two endpoints look alike. While
+                    // the virtual one was not there yet, the search below took
+                    // the real one, and the haptics output then went to the
+                    // virtual one.
+                    ControllerAudioEndpointKind endpointKind =
+                        DualSenseAudioPassthrough.GetEndpointKind(outputType);
+                    endpoint = device.ConnectionType != ConnectionType.BT
+                        ? DualSenseAudioPassthrough.FindVirtualControllerEndpoint(
+                            enumerator, endpointKind, controllerAudioUsbipPort)
+                        : DualSenseAudioPassthrough.FindActiveGameAudioEndpoint(
+                            enumerator, null, endpointKind,
+                            controllerAudioUsbipPort);
                     if (endpoint == null)
                     {
                         sourceDisplayName =
@@ -832,7 +847,7 @@ namespace DS4Windows
                 bool wired = device.ConnectionType != ConnectionType.BT;
                 return new AudioHapticsRuntimeStatus(true,
                     message ?? (wired ? "Active over wired USB" :
-                        "Audio Haptics is active."),
+                        "Active over Bluetooth"),
                     wiredOutputActive: wired);
             }
 
@@ -1090,6 +1105,15 @@ namespace DS4Windows
                 ProcessAudioSourceChangedEventArgs eventArgs)
             {
                 sourceDisplayName = eventArgs.DisplayName;
+                if (eventArgs.ProcessId > 0 &&
+                    device.ConnectionType == ConnectionType.BT &&
+                    Volatile.Read(ref bluetoothTransportReady) == 0)
+                {
+                    // Nothing reaches the controller yet.
+                    UpdateRuntimeStatus();
+                    return;
+                }
+
                 status = eventArgs.ProcessId > 0
                     ? CreateRunningStatus(
                         $"Active · {eventArgs.DisplayName}")
@@ -1219,6 +1243,7 @@ namespace DS4Windows
                 {
                     EnsureCapture();
                     EnsureBluetoothTransport();
+                    EnsureUsbOutput();
                     WaitUntil(clock, nextPacketTicks, waitTimer);
                     nextPacketTicks += packetIntervalTicks;
                     if (clock.ElapsedTicks - nextPacketTicks >
@@ -1282,8 +1307,8 @@ namespace DS4Windows
                                     GameCarrierLeaseMilliseconds / 1000;
                         if (!gameCarrierOwnsCadence && publishStandaloneFrame)
                         {
-                            if (device.WriteBluetoothHapticsSamples(writerFrame,
-                                    0, FrameBytes))
+                            if (device.WriteStandaloneBluetoothHapticsSamples(
+                                    writerFrame, 0, FrameBytes))
                             {
                                 consecutiveBluetoothWriteFailures = 0;
                                 Interlocked.Increment(ref standaloneWrites);
@@ -1442,7 +1467,12 @@ namespace DS4Windows
                         MMDevice requested = enumerator.GetDevice(
                             requestedPhysicalEndpointId);
                         if (requested.State == DeviceState.Active &&
-                            requested.AudioClient.MixFormat.Channels >= 4)
+                            requested.AudioClient.MixFormat.Channels >= 4 &&
+                            (!DualSenseAudioPassthrough.IsDualSenseEndpoint(
+                                    requested) ||
+                                DualSenseAudioPassthrough.
+                                    DescribeControllerEndpoint(requested)
+                                    .Ancestry != ControllerEndpointAncestry.Usbip))
                         {
                             endpoint = requested;
                         }
@@ -1450,22 +1480,65 @@ namespace DS4Windows
                     catch { }
                 }
 
-                endpoint ??= enumerator.EnumerateAudioEndPoints(DataFlow.Render,
-                        DeviceState.Active)
-                    .Where(candidate => captureEndpoint == null ||
-                        !string.Equals(candidate.ID, captureEndpoint.ID,
-                            StringComparison.OrdinalIgnoreCase))
-                    .FirstOrDefault(candidate =>
-                        candidate.AudioClient.MixFormat.Channels >= 4 &&
-                        DualSenseAudioPassthrough.IsDualSenseEndpoint(candidate));
                 if (endpoint == null)
                 {
-                    throw new InvalidOperationException(
-                        "No four-channel physical DualSense audio endpoint was found for USB haptics.");
+                    List<MMDevice> controllerEndpoints = enumerator
+                        .EnumerateAudioEndPoints(DataFlow.Render,
+                            DeviceState.Active)
+                        .Where(candidate => captureEndpoint == null ||
+                            !string.Equals(candidate.ID, captureEndpoint.ID,
+                                StringComparison.OrdinalIgnoreCase))
+                        .Where(candidate =>
+                            DualSenseAudioPassthrough.IsDualSenseEndpoint(
+                                candidate) &&
+                            candidate.AudioClient.MixFormat.Channels >= 4)
+                        .ToList();
+                    List<ControllerEndpointCandidate> candidates =
+                        controllerEndpoints.Select(candidate =>
+                            DualSenseAudioPassthrough.DescribeControllerEndpoint(
+                                candidate)).ToList();
+                    int picked = ControllerAudioEndpointSelector.PickPhysical(
+                        candidates, null, ControllerAudioEndpointSelector.
+                            AllowUnresolvedPhysical(usbOutputAttempts,
+                                controllerAudioUsbipPort >= 0 ||
+                                candidates.Any(candidate => candidate.Ancestry ==
+                                    ControllerEndpointAncestry.Usbip)));
+                    endpoint = picked >= 0 ? controllerEndpoints[picked] : null;
+                }
+
+                if (endpoint == null)
+                {
+                    // The controller's audio device can appear seconds after
+                    // its buttons. The writer thread looks again.
+                    long now = Environment.TickCount64;
+                    if (usbOutputMissingSince < 0)
+                    {
+                        usbOutputMissingSince = now;
+                    }
+
+                    usbOutputAttempts++;
+                    long waited = now - usbOutputMissingSince;
+                    nextUsbOutputAttempt = now + ControllerAudioEndpointSelector.
+                        RetryDelayMilliseconds(waited);
+                    if (ControllerAudioEndpointSelector.WaitingState(waited) ==
+                        ControllerRuntimeLaneState.Unavailable)
+                    {
+                        Volatile.Write(ref usbOutputFailureMessage,
+                            UsbOutputMissingMessage);
+                    }
+
+                    return;
                 }
 
                 lock (usbOutputLifecycleLock)
                 {
+                    if (Volatile.Read(ref disposed) != 0)
+                    {
+                        endpoint.Dispose();
+                        return;
+                    }
+
+                    usbOutputMissingSince = -1;
                     Volatile.Write(ref usbOutputFailureMessage, null);
                     usbOutputEndpoint = endpoint;
                     WaveFormat format = endpoint.AudioClient.MixFormat;
@@ -1500,6 +1573,33 @@ namespace DS4Windows
                         throw;
                     }
                 }
+            }
+
+            // Writer thread. Only for a controller whose audio device was
+            // never found; an output that stopped keeps its failure status.
+            private void EnsureUsbOutput()
+            {
+                if (usbOutputMissingSince < 0 ||
+                    Environment.TickCount64 < nextUsbOutputAttempt)
+                {
+                    return;
+                }
+
+                try
+                {
+                    StartUsbHapticsOutput();
+                }
+                catch (Exception exception)
+                {
+                    usbOutputMissingSince = -1;
+                    string message =
+                        $"Audio Haptics could not start: {exception.Message}";
+                    Volatile.Write(ref usbOutputFailureMessage, message);
+                    AppLogger.LogToGui(
+                        $"Audio Haptics controller {slot + 1}: {message}", true);
+                }
+
+                UpdateRuntimeStatus();
             }
 
             private void UsbOutput_PlaybackStopped(object sender,
@@ -1672,7 +1772,7 @@ namespace DS4Windows
                         stopPlayback: true));
             }
 
-            private static float ReadSample(byte[] buffer, int byteCount,
+            internal static float ReadSample(byte[] buffer, int byteCount,
                 int offset, WaveFormat format)
             {
                 if (offset < 0 || offset >= byteCount)
@@ -1682,8 +1782,8 @@ namespace DS4Windows
                 if (format.Encoding == WaveFormatEncoding.IeeeFloat &&
                     format.BitsPerSample == 32 && offset + 3 < byteCount)
                 {
-                    return Math.Clamp(BitConverter.ToSingle(buffer, offset),
-                        -1.0f, 1.0f);
+                    return Math.Clamp(AudioSampleGuard.FiniteOrZero(
+                        BitConverter.ToSingle(buffer, offset)), -1.0f, 1.0f);
                 }
                 return format.BitsPerSample switch
                 {
@@ -1710,7 +1810,8 @@ namespace DS4Windows
             internal static void WriteSample(byte[] buffer, int offset,
                 WaveFormat format, float sample)
             {
-                sample = Math.Clamp(sample, -1.0f, 1.0f);
+                sample = Math.Clamp(AudioSampleGuard.FiniteOrZero(sample),
+                    -1.0f, 1.0f);
                 if (format.Encoding == WaveFormatEncoding.IeeeFloat &&
                     format.BitsPerSample == 32)
                 {
@@ -1818,10 +1919,11 @@ namespace DS4Windows
                     {
                         try
                         {
-                            device.WriteBluetoothHapticsSamples(writerFrame, 0,
-                                FrameBytes, waitForWrite: true);
+                            device.WriteStandaloneBluetoothHapticsSamples(
+                                writerFrame, 0, FrameBytes);
                         }
                         catch { }
+                        device.EndStandaloneBluetoothHaptics();
                     }
                     else
                     {

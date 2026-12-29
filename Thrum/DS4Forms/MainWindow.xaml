@@ -46,6 +46,24 @@
                 <Label x:Name="lastMsgLb" Content="{Binding Message}" ToolTip="{Binding Message}" Foreground="{Binding Color}" Margin="4,0,2,0" />
             </DockPanel>
         </StackPanel>
+        <!-- Shown when the installed VIIPER backend is older than the one this version uses. -->
+        <Border x:Name="backendUpdateBanner" DockPanel.Dock="Top" Margin="10,10,10,4"
+                Style="{StaticResource BridgeInlineBannerStyle}"
+                Visibility="{Binding IsVisible, Converter={StaticResource BooleanToVisibilityConverter}, FallbackValue=Collapsed}">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                    <Button x:Name="backendUpdateBtn" Content="{Binding ActionText}" IsEnabled="{Binding CanAct}"
+                            Style="{StaticResource BridgePrimaryButtonStyle}" Foreground="White" Padding="12,4"
+                            Click="BackendUpdateBtn_Click" />
+                    <Button x:Name="backendUpdateLaterBtn" Content="Later" Padding="12,4" Margin="8,0,0,0"
+                            Click="BackendUpdateLaterBtn_Click" />
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="{Binding Headline}" Style="{StaticResource BridgeInlineBannerHeadlineStyle}" />
+                    <TextBlock Text="{Binding Text}" Style="{StaticResource BridgeSectionDescriptionStyle}" Margin="0" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
         <controls:ContentHostTabControl x:Name="mainTabCon" DockPanel.Dock="Top" SelectionChanged="MainTabCon_SelectionChanged" Style="{StaticResource BridgeMainTabControlStyle}">
             <TabItem x:Name="overviewTab" Header="Overview" Tag="&#xE80F;" ToolTip="At-a-glance status and quick profile controls for the selected controller." IsEnabled="{Binding FullTabsEnabled,Mode=OneWay}">
                 <local:ControllerOverviewControl x:Name="controllerOverviewControl"
@@ -871,6 +889,8 @@
                                         Value="{Binding OscPort, UpdateSourceTrigger=LostFocus,FallbackValue='9000'}" ButtonSpinnerLocation="Right" Increment="1" Maximum="65535" Minimum="0" />
                                 </StackPanel>
 
+                                <CheckBox x:Name="oscServerNetworkCk" Content="Accept messages from other devices" Margin="0,4,0,0" IsChecked="{Binding OscServerOpenToNetwork}" IsEnabled="{Binding UseOSCServer}" Click="OscServerNetworkCk_Click"
+                                          ToolTip="Off: only apps on this PC can send commands. On: any device on your network can press buttons on your controllers. Turn it on only in a network you trust." />
                                 <CheckBox x:Name="interpretingOscMonitoringCk" Content="{lex:Loc EnableInterpretingOscMonitoring}" Margin="0,4,0,10" IsChecked="{Binding InterpretingOscMonitoring}" IsEnabled="{Binding UseOSCServer}" />
                                 
                                 <StackPanel Orientation="Horizontal" MinHeight="20">

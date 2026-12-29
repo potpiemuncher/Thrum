@@ -30,7 +30,11 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         ControlServiceDeviceOptions DeviceOptions { get; }
         void SaveConfiguration();
         ViiperPrerequisiteStatus ReadViiperStatus(bool refreshDriver);
-        bool LaunchViiperInstaller(ViiperPrerequisiteStatus status);
+        /// <returns>True when setup is running. <paramref name="message"/> is
+        /// null when there is nothing to tell the user.</returns>
+        bool LaunchViiperInstaller(ViiperPrerequisiteStatus status, out string message);
+        /// <summary>Raised on the UI thread when setup has ended.</summary>
+        event EventHandler<ViiperInstallerFinishedEventArgs> ViiperInstallerFinished;
         bool ViiperExperimentalAcknowledged { get; }
         void RecordViiperExperimentalAcknowledgement(bool acknowledged);
         bool HidHideInstalled { get; }
@@ -205,6 +209,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
     {
         private readonly IFirstRunWizardEffects effects;
         private ViiperPrerequisiteStatus status;
+        private string setupMessage = string.Empty;
 
         internal FirstRunBackendStepViewModel(IFirstRunWizardEffects effects)
             : base(FirstRunStepKind.BackendAndDriver,
@@ -237,7 +242,17 @@ namespace DS4WinWPF.DS4Forms.ViewModels
 
         public bool SetupAvailable => status?.SetupScriptFound == true;
 
-        public string SetupButtonText => status?.Ready == true
+        public bool IsInstalling { get; private set; }
+
+        public bool CanInstall => !IsInstalling;
+
+        public string SetupMessage => setupMessage;
+
+        public bool HasSetupMessage => !string.IsNullOrEmpty(setupMessage);
+
+        public string SetupButtonText => IsInstalling
+            ? "Installing…"
+            : status?.Ready == true
             ? "VIIPER is ready"
             : InstalledNotRunning
                 ? "Repair VIIPER"
@@ -307,16 +322,42 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             }
         }
 
+        /// <summary>
+        /// Starts setup and follows it to its end. The page used to check the
+        /// status once, right after setup had started, so it went on saying
+        /// that VIIPER was missing and offered to install it again.
+        /// </summary>
         public void InstallOrRepair()
         {
+            if (IsInstalling)
+            {
+                return;
+            }
+
             if (status?.Ready == true)
             {
                 Refresh(refreshDriver: false);
                 return;
             }
 
-            effects.LaunchViiperInstaller(status);
-            Refresh(refreshDriver: true);
+            IsInstalling = effects.LaunchViiperInstaller(status, out setupMessage);
+            if (IsInstalling)
+            {
+                setupMessage ??= "Setup is running in its own window. This page updates when it ends.";
+                effects.ViiperInstallerFinished += Effects_ViiperInstallerFinished;
+            }
+
+            RaiseAllChanged();
+        }
+
+        private void Effects_ViiperInstallerFinished(object sender,
+            ViiperInstallerFinishedEventArgs e)
+        {
+            effects.ViiperInstallerFinished -= Effects_ViiperInstallerFinished;
+            IsInstalling = false;
+            setupMessage = e.Message;
+            // The driver was checked again just before this was raised.
+            Refresh(refreshDriver: false);
         }
     }
 

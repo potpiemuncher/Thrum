@@ -324,6 +324,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         }
         public event EventHandler UseOSCServerChanged;
         public int OscPort { get => DS4Windows.Global.getOSCServerPortNum(); set => DS4Windows.Global.setOSCServerPort(value); }
+        public bool OscServerOpenToNetwork { get => DS4Windows.Global.isOSCServerOpenToNetwork(); set => DS4Windows.Global.setOSCServerOpenToNetwork(value); }
         
         public bool InterpretingOscMonitoring { get => DS4Windows.Global.isInterpretingOscMonitoring(); set => DS4Windows.Global.setInterpretingOscMonitoring(value); }
 
@@ -452,15 +453,12 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             {
                 string temp = DS4Windows.Global.FakeExeName;
                 if (temp == value) return;
-                DS4Windows.Global.FakeExeName = value;
+                ChangeFakeExe(temp, value);
+                // Also when nothing changed: the box then shows the old name.
                 FakeExeNameChanged?.Invoke(this, EventArgs.Empty);
-                FakeExeNameChangeCompare?.Invoke(this, temp, value);
             }
         }
         public event EventHandler FakeExeNameChanged;
-        public event FakeExeNameChangeHandler FakeExeNameChangeCompare;
-        public delegate void FakeExeNameChangeHandler(SettingsViewModel sender,
-            string oldvalue, string newvalue);
 
 
         public bool HidHideClientFound
@@ -544,8 +542,6 @@ namespace DS4WinWPF.DS4Forms.ViewModels
 
             RunAtStartupChanged += SettingsViewModel_RunAtStartupChanged;
             RunStartProgChanged += SettingsViewModel_RunStartProgChanged;
-            FakeExeNameChanged += SettingsViewModel_FakeExeNameChanged;
-            FakeExeNameChangeCompare += SettingsViewModel_FakeExeNameChangeCompare;
             UseUdpSmoothingChanged += SettingsViewModel_UseUdpSmoothingChanged;
             UseUDPServerChanged += SettingsViewModel_UseUDPServerChanged;
             SystemEvents.DisplaySettingsChanged += SystemEvents_DisplaySettingsChanged;
@@ -568,60 +564,23 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             UdpServerOneEuroPanelVisibilityChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        private void SettingsViewModel_FakeExeNameChangeCompare(SettingsViewModel sender,
-            string oldvalue, string newvalue)
+        private void ChangeFakeExe(string oldvalue, string value)
         {
-            string old_exefile = Path.Combine(DS4Windows.Global.exedirpath, $"{oldvalue}.exe");
-            string old_conf_file = Path.Combine(DS4Windows.Global.exedirpath, $"{oldvalue}.runtimeconfig.json");
-            string old_deps_file = Path.Combine(DS4Windows.Global.exedirpath, $"{oldvalue}.deps.json");
-
-            if (!string.IsNullOrEmpty(oldvalue))
+            string name = DS4Windows.CustomExeFile.Normalize(value);
+            string problem = DS4Windows.CustomExeFile.Change(
+                DS4Windows.Global.exelocation, oldvalue, name, out string oldLeft);
+            if (problem != null)
             {
-                try
-                {
-                    if (File.Exists(old_exefile))
-                    {
-                        File.Delete(old_exefile);
-                    }
-
-                    if (File.Exists(old_conf_file))
-                    {
-                        File.Delete(old_conf_file);
-                    }
-
-                    if (File.Exists(old_deps_file))
-                    {
-                        File.Delete(old_deps_file);
-                    }
-                }
-                catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
-                {
-                    DS4Windows.AppLogger.LogToGui(
-                        $"Could not remove the old custom exe \"{oldvalue}.exe\": {ex.Message}", true);
-                }
+                DS4Windows.AppLogger.LogToGui(
+                    $"The custom exe name was not changed to \"{name}\". {problem}", true);
+                return;
             }
-        }
 
-        private void SettingsViewModel_FakeExeNameChanged(object sender, EventArgs e)
-        {
-            string temp = FakeExeName;
-            if (!string.IsNullOrEmpty(temp))
+            DS4Windows.Global.FakeExeName = name;
+            if (oldLeft != null)
             {
-                // The copy goes into the program folder, which an installation
-                // in Program Files cannot write without administrator rights.
-                // This ran from a binding, which swallowed the exception: the
-                // name was saved and nothing said the copy was never made.
-                try
-                {
-                    CreateFakeExe(FakeExeName);
-                }
-                catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
-                {
-                    DS4Windows.AppLogger.LogToGui(
-                        $"Could not create the custom exe \"{temp}.exe\" in {DS4Windows.Global.exedirpath}: {ex.Message} " +
-                        "A custom exe name needs a program folder you can write to, such as an installation for your account only.",
-                        true);
-                }
+                DS4Windows.AppLogger.LogToGui(
+                    $"Could not remove the old custom exe \"{oldvalue}.exe\": {oldLeft}", true);
             }
         }
 
@@ -748,22 +707,6 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             CheckForUpdatesChanged?.Invoke(this, EventArgs.Empty);
             CheckEveryChanged?.Invoke(this, EventArgs.Empty);
             CheckEveryUnitChanged?.Invoke(this, EventArgs.Empty);
-        }
-
-        public void CreateFakeExe(string filename)
-        {
-            string exefile = Path.Combine(DS4Windows.Global.exedirpath, $"{filename}.exe");
-            string current_conf_file_path = $"{DS4Windows.Global.exelocation}.runtimeconfig.json";
-            string current_deps_file_path = $"{DS4Windows.Global.exelocation}.deps.json";
-
-            string fake_conf_file = Path.Combine(DS4Windows.Global.exedirpath, $"{filename}.runtimeconfig.json");
-            string fake_deps_file = Path.Combine(DS4Windows.Global.exedirpath, $"{filename}.deps.json");
-
-            File.Copy(DS4Windows.Global.exelocation, exefile); // Copy exe
-
-            // Copy needed app config and deps files
-            File.Copy(current_conf_file_path, fake_conf_file);
-            File.Copy(current_deps_file_path, fake_deps_file);
         }
 
         public void DriverCheckRefresh()

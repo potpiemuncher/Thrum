@@ -105,6 +105,45 @@ namespace DS4Windows
     }
 
     /// <summary>
+    /// What to do about an installed VIIPER backend when only the backend may
+    /// be changed. Only <see cref="Update"/> replaces anything.
+    /// </summary>
+    public enum ViiperBackendUpdateAction
+    {
+        /// <summary>No backend is installed. An update installs none.</summary>
+        NotInstalled,
+
+        /// <summary>The pinned backend is installed.</summary>
+        Current,
+
+        /// <summary>
+        /// A backend an earlier version installed is there, and the pinned
+        /// driver is in service. Replace the backend.
+        /// </summary>
+        Update,
+
+        /// <summary>
+        /// A backend an earlier version installed is there, but the pinned one
+        /// needs another driver release. That takes the full setup.
+        /// </summary>
+        DriverNeedsSetup,
+
+        /// <summary>
+        /// The backend or the driver is not one this build knows. The folder is
+        /// shared with other apps that use VIIPER, so it is left alone.
+        /// </summary>
+        LeaveUnrecognised,
+
+        /// <summary>
+        /// The backend serves virtual controllers, or may, and nobody was asked.
+        /// </summary>
+        InUse,
+
+        /// <summary>The installed file could not be read.</summary>
+        CouldNotInspect,
+    }
+
+    /// <summary>
     /// A decision plus the log lines that justify it. The lines are the
     /// audit trail requirement 5 of plan task 2.4 asks for, produced by the
     /// same pure function that makes the call so the two cannot disagree.
@@ -262,6 +301,120 @@ namespace DS4Windows
         /// person has to run Install / Repair again.
         /// </summary>
         public const int ScriptExitRestartBeforeUpgrade = 4;
+
+        /// <summary>
+        /// A backend-only run (<c>-BackendOnly</c>) that did not update the
+        /// backend. The installed one is in place, unchanged or restored.
+        /// </summary>
+        public const int ScriptExitBackendNotUpdated = 5;
+
+        /// <summary>
+        /// Decides whether the installed backend is replaced by the pinned one
+        /// without the full setup.
+        /// </summary>
+        /// <param name="installed">What was read of the installed viiper.exe.</param>
+        /// <param name="readDriver">
+        /// The driver gate's answer. Asked only for a backend that would be
+        /// replaced, because the first answer of a session is slow.
+        /// </param>
+        /// <param name="isInUse">
+        /// Whether the backend serves virtual controllers. Null when the user
+        /// chose to update and was told what that disconnects.
+        /// </param>
+        public static ViiperInstallerDecision<ViiperBackendUpdateAction>
+            DecideBackendUpdate(ViiperDownloadObservation installed,
+                ViiperPinnedDownload pin,
+                IReadOnlyList<ViiperEarlierBackend> earlierBackends,
+                ViiperPinnedDownload driverPin,
+                Func<ViiperDriverReadiness> readDriver, Func<bool> isInUse)
+        {
+            if (pin == null) throw new ArgumentNullException(nameof(pin));
+            if (driverPin == null) throw new ArgumentNullException(nameof(driverPin));
+            ViiperPinnedPayload payload = pin.ExtractedPayload ??
+                throw new ArgumentException(
+                    "The pin does not define an extracted payload.", nameof(pin));
+
+            string digest = ViiperPinnedDownload.NormalizeDigest(installed?.Sha256);
+            List<string> lines = new List<string>
+            {
+                "VIIPER backend pinned release: " + pin.ReleaseLabel + ", SHA-256 " +
+                    payload.Sha256 + ".",
+                "VIIPER backend installed: " + (installed?.Exists == true
+                    ? "yes, SHA-256 " + (digest.Length == 0 ? "(not computed)" : digest)
+                    : "no") + ".",
+            };
+
+            if (!string.IsNullOrWhiteSpace(installed?.ObservationError) ||
+                (installed?.Exists == true && digest.Length == 0))
+            {
+                lines.Add("Reading the installed backend failed: " +
+                    Present(Redacted(installed.ObservationError ?? string.Empty)) + ".");
+                return Decide(ViiperBackendUpdateAction.CouldNotInspect,
+                    "The installed VIIPER backend could not be read, so it was " +
+                    "left alone.", lines);
+            }
+
+            if (installed == null || !installed.Exists)
+            {
+                return Decide(ViiperBackendUpdateAction.NotInstalled,
+                    "No VIIPER backend is installed, so there is nothing to " +
+                    "update.", lines);
+            }
+
+            if (payload.MatchesDigest(digest))
+            {
+                return Decide(ViiperBackendUpdateAction.Current,
+                    "The installed VIIPER backend is the one this version of " +
+                    ProductInfo.ProductName + " uses (" + pin.ReleaseLabel + ").",
+                    lines);
+            }
+
+            ViiperEarlierBackend earlier = earlierBackends?.FirstOrDefault(
+                backend => string.Equals(backend.Sha256, digest,
+                    StringComparison.Ordinal));
+            if (earlier == null)
+            {
+                return Decide(ViiperBackendUpdateAction.LeaveUnrecognised,
+                    "The installed VIIPER backend is not one " +
+                    ProductInfo.ProductName + " installed. Another app may use " +
+                    "it, so it was left alone.", lines);
+            }
+
+            string difference = "VIIPER backend " + earlier.ReleaseLabel +
+                " is installed; this version of " + ProductInfo.ProductName +
+                " uses " + pin.ReleaseLabel + ".";
+
+            ViiperDriverReadiness driver = readDriver?.Invoke();
+            lines.Add("usbip-win2 needed: " + driverPin.ReleaseLabel +
+                "; installed state: " + (driver == null
+                    ? "not known" : DescribeState(driver.State)) +
+                "; matched release " + Present(driver?.ReleaseLabel) + ".");
+            if (driver?.State == ViiperDriverReadinessState.DetectedUnvalidated)
+            {
+                return Decide(ViiperBackendUpdateAction.LeaveUnrecognised,
+                    difference + " The installed usbip-win2 driver is not one " +
+                    "this version recognises, so the backend was left alone.",
+                    lines);
+            }
+
+            if (driver == null || !driver.IsManifestMatch ||
+                !LabelsMatch(driver.ReleaseLabel, driverPin.ReleaseLabel))
+            {
+                return Decide(ViiperBackendUpdateAction.DriverNeedsSetup,
+                    difference + " It also needs the usbip-win2 driver " +
+                    driverPin.ReleaseLabel + ". Install / Repair VIIPER updates " +
+                    "both.", lines);
+            }
+
+            if (isInUse?.Invoke() == true)
+            {
+                return Decide(ViiperBackendUpdateAction.InUse,
+                    difference + " A running backend may be serving virtual " +
+                    "controllers, so it was not replaced now.", lines);
+            }
+
+            return Decide(ViiperBackendUpdateAction.Update, difference, lines);
+        }
 
         /// <summary>
         /// Decides what to do about the installed usbip-win2 driver.
@@ -736,8 +889,9 @@ namespace DS4Windows
         /// <param name="exitCode">The script's process exit code.</param>
         /// <param name="ready">Whether the backend can now run.</param>
         /// <param name="logPath">Where the script wrote its decisions.</param>
+        /// <param name="backendOnly">Whether only the backend was to be updated.</param>
         public static ViiperInstallerExitReport DescribeInstallerExit(
-            int exitCode, bool ready, string logPath)
+            int exitCode, bool ready, string logPath, bool backendOnly = false)
         {
             string productName = ProductInfo.ProductName;
             string logSuffix = string.IsNullOrWhiteSpace(logPath)
@@ -751,9 +905,30 @@ namespace DS4Windows
                     Succeeded = true,
                     RestartApplication = true,
                     IsError = false,
-                    Message = "VIIPER setup finished. The installed usbip-win2 " +
-                        "package pair was validated. Restarting " + productName +
-                        ".",
+                    Message = (backendOnly
+                        ? "The VIIPER backend was updated."
+                        : "VIIPER setup finished. The installed usbip-win2 " +
+                          "package pair was validated.") +
+                        " Restarting " + productName + ".",
+                };
+            }
+
+            if (backendOnly && exitCode != ScriptExitSuccess)
+            {
+                bool installedOneInPlace =
+                    exitCode == ScriptExitBackendNotUpdated;
+                return new ViiperInstallerExitReport
+                {
+                    Succeeded = false,
+                    RestartApplication = false,
+                    IsError = !installedOneInPlace,
+                    Message = "The VIIPER backend was not updated." +
+                        (installedOneInPlace
+                            ? " The installed one is still in place."
+                            : string.Empty) +
+                        "\n\nCheck the internet connection and try again, or use " +
+                        "Install / Repair VIIPER in Settings, which does the same " +
+                        "with administrator rights." + logSuffix,
                 };
             }
 

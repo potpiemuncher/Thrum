@@ -1,7 +1,7 @@
 From a80333ab764555cbe08d4ca3c4e658e729cfb5ad Mon Sep 17 00:00:00 2001
 From: potpiemuncher <potpiemuncher@users.noreply.github.com>
 Date: Wed, 9 Sep 2026 20:47:11 -0500
-Subject: [PATCH 1/2] Accept usbip-win2 0.9.8.0: version gate and
+Subject: [PATCH 1/4] Accept usbip-win2 0.9.8.0: version gate and
  plugin_hardware ABI
 
 usbip-win2 0.9.8.0 (tag v.0.9.8.0) extends vhci::ioctl::plugin_hardware
@@ -133,7 +133,7 @@ index 4e4dae8..27aa6c7 100644
 From c4ff272008d54325542262f621ebc917766b147e Mon Sep 17 00:00:00 2001
 From: potpiemuncher <potpiemuncher@users.noreply.github.com>
 Date: Wed, 9 Sep 2026 21:18:08 -0500
-Subject: [PATCH 2/2] Match MSVC base-subobject padding in plugin_hardware
+Subject: [PATCH 2/4] Match MSVC base-subobject padding in plugin_hardware
  (1120 bytes)
 
 MSVC pads the imported_device_location base to its full sizeof (1096),
@@ -187,6 +187,269 @@ index 27aa6c7..6efb835 100644
  		"usbip-win2 0.9.8.0 plugin_hardware ABI changed")
  }
  
+-- 
+2.53.0.windows.2
+
+From 34cb611958922530b44c077ad47e09c4f591b020 Mon Sep 17 00:00:00 2001
+From: potpiemuncher <146048482+potpiemuncher@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 17:21:01 -0500
+Subject: [PATCH 3/4] Attach over 127.0.0.1 instead of the name localhost
+
+The driver resolves the host itself, and Windows returns ::1 first for
+localhost. Thrum now starts the backend listening on 127.0.0.1 only, so
+every attach waited about two seconds for the refused ::1 connection
+before it tried IPv4.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ internal/server/api/autoattach_windows.go     | 21 ++++++++++++++-----
+ .../server/api/autoattach_windows_test.go     | 18 ++++++++++++++++
+ 2 files changed, 34 insertions(+), 5 deletions(-)
+
+diff --git a/internal/server/api/autoattach_windows.go b/internal/server/api/autoattach_windows.go
+index 9788a00..8d71c98 100644
+--- a/internal/server/api/autoattach_windows.go
++++ b/internal/server/api/autoattach_windows.go
+@@ -56,6 +56,12 @@ const (
+ 	niMaxServ = 32
+ )
+ 
++// attachHost is the address the driver connects back to. It is the IPv4
++// loopback address, not the name "localhost": Windows resolves that name to
++// ::1 first, and when the USB-IP server listens on 127.0.0.1 only, each attach
++// waited about two seconds for the refused ::1 connection before trying IPv4.
++const attachHost = "127.0.0.1"
++
+ // PLUGIN_HARDWARE structure from usbip-win2
+ // Layout matches usbip-win2 0.9.8.0 include/usbip/vhci.h:
+ // struct plugin_hardware : base, imported_device_location { char serial[16]; bool wsk_events; }
+@@ -140,10 +146,7 @@ func attachViaIOCTL(_ context.Context, deviceExportMeta *usbip.ExportMeta, usbip
+ 
+ 	logger.Debug("Opened device handle")
+ 
+-	ioctlData := attachIOCTL{Size: uint32(unsafe.Sizeof(attachIOCTL{}))}
+-	copy(ioctlData.BusID[:], busID)
+-	copy(ioctlData.Service[:], service)
+-	copy(ioctlData.Host[:], "localhost")
++	ioctlData := newAttachIOCTL(busID, service)
+ 	port, bytesReturned, err := submitAttachIOCTL(handle,
+ 		unsafe.Pointer(&ioctlData), ioctlData.Size, &ioctlData.PortOutput)
+ 	if err != nil {
+@@ -166,6 +169,14 @@ func attachViaIOCTL(_ context.Context, deviceExportMeta *usbip.ExportMeta, usbip
+ 	}, nil
+ }
+ 
++func newAttachIOCTL(busID, service string) attachIOCTL {
++	data := attachIOCTL{Size: uint32(unsafe.Sizeof(attachIOCTL{}))}
++	copy(data.BusID[:], busID)
++	copy(data.Service[:], service)
++	copy(data.Host[:], attachHost)
++	return data
++}
++
+ func submitAttachIOCTL(handle windows.Handle, data unsafe.Pointer, size uint32,
+ 	portOutput *int32) (int32, uint32, error) {
+ 	var bytesReturned uint32
+@@ -195,7 +206,7 @@ func attachViaCommand(ctx context.Context, deviceExportMeta *usbip.ExportMeta, u
+ 		"--tcp-port",
+ 		strconv.FormatUint(uint64(usbipServerPort), 10),
+ 		"attach",
+-		"-r", "localhost",
++		"-r", attachHost,
+ 		"-b", fmt.Sprintf("%d-%d", deviceExportMeta.BusID, deviceExportMeta.DevID),
+ 	)
+ 	output, err := cmd.CombinedOutput()
+diff --git a/internal/server/api/autoattach_windows_test.go b/internal/server/api/autoattach_windows_test.go
+index 6efb835..9e151ac 100644
+--- a/internal/server/api/autoattach_windows_test.go
++++ b/internal/server/api/autoattach_windows_test.go
+@@ -3,10 +3,12 @@
+ package api
+ 
+ import (
++	"net/netip"
+ 	"testing"
+ 	"unsafe"
+ 
+ 	"github.com/stretchr/testify/require"
++	"golang.org/x/sys/windows"
+ )
+ 
+ func TestUsbipAttachABISizes(t *testing.T) {
+@@ -14,6 +16,22 @@ func TestUsbipAttachABISizes(t *testing.T) {
+ 		"usbip-win2 0.9.8.0 plugin_hardware ABI changed")
+ }
+ 
++// A host name here is resolved by the driver, which tries ::1 first. Against a
++// server that listens on 127.0.0.1 only, that costs about two seconds for every
++// attached device.
++func TestNativeAttachNamesTheIPv4LoopbackAddress(t *testing.T) {
++	data := newAttachIOCTL("1-1", "3241")
++
++	host := windows.ByteSliceToString(data.Host[:])
++	addr, err := netip.ParseAddr(host)
++	require.NoError(t, err, "attach host must be an address, not a name: %q", host)
++	require.True(t, addr.Is4() && addr.IsLoopback(), "unexpected attach host %q", host)
++
++	require.Equal(t, "1-1", windows.ByteSliceToString(data.BusID[:]))
++	require.Equal(t, "3241", windows.ByteSliceToString(data.Service[:]))
++	require.Equal(t, uint32(1120), data.Size)
++}
++
+ func TestNativeAutoAttachResultCarriesExactPort(t *testing.T) {
+ 	got := AutoAttachResult{
+ 		USBIPPort: 7,
+-- 
+2.53.0.windows.2
+
+From 08b42c8f4c017ae7a27a1499d28c0d31f03ff845 Mon Sep 17 00:00:00 2001
+From: potpiemuncher <146048482+potpiemuncher@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 18:55:32 -0500
+Subject: [PATCH 4/4] End attach attempts that earlier builds left under localhost
+
+When a server goes away, usbip-win2 keeps trying to attach its devices
+again, first after 30 seconds. A successful attach ends those attempts only
+for the same host, service and bus ID. Since the attach host changed from
+localhost to 127.0.0.1, attempts of an earlier build were no longer ended,
+and the driver imported the same device a second time.
+
+Checked on usbip-win2 0.9.8.0: attach with the earlier build, kill it, attach
+the same device with the new one. Without this change the device was imported
+twice 32 seconds after the kill. With it, one attempt was ended and the device
+stayed imported once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ internal/server/api/autoattach_windows.go     | 59 +++++++++++++++++++
+ .../server/api/autoattach_windows_test.go     | 18 ++++++
+ 2 files changed, 77 insertions(+)
+
+diff --git a/internal/server/api/autoattach_windows.go b/internal/server/api/autoattach_windows.go
+index 8d71c98..6e9c642 100644
+--- a/internal/server/api/autoattach_windows.go
++++ b/internal/server/api/autoattach_windows.go
+@@ -62,6 +62,14 @@ const (
+ // waited about two seconds for the refused ::1 connection before trying IPv4.
+ const attachHost = "127.0.0.1"
+ 
++// formerAttachHost is what earlier builds passed instead of attachHost. When a
++// server goes away, the driver keeps trying to attach its devices again (first
++// after 30 seconds, up to 20 times). A successful attach ends those attempts
++// only for the same host, service and bus ID, so attempts left behind by an
++// earlier build have to be ended by name. Otherwise they import the new device
++// a second time.
++const formerAttachHost = "localhost"
++
+ // PLUGIN_HARDWARE structure from usbip-win2
+ // Layout matches usbip-win2 0.9.8.0 include/usbip/vhci.h:
+ // struct plugin_hardware : base, imported_device_location { char serial[16]; bool wsk_events; }
+@@ -81,12 +89,27 @@ type attachIOCTL struct {
+ 	_          [3]byte // tail padding of plugin_hardware
+ }
+ 
++// STOP_ATTACH_ATTEMPTS structure from usbip-win2 0.9.8.0:
++// struct stop_attach_attempts : base, imported_device_location { int count; }
++// The base subobjects are padded as in attachIOCTL. The driver requires the
++// input length and Size to be exactly sizeof(stop_attach_attempts).
++type stopAttachIOCTL struct {
++	Size       uint32
++	PortOutput int32
++	BusID      [32]byte
++	Service    [niMaxServ]byte
++	Host       [niMaxHost]byte
++	_          [3]byte // tail padding of imported_device_location
++	Count      int32   // OUT, number of ended attempts
++}
++
+ const (
+ 	fileDeviceUnknown   = 0x00000022
+ 	methodBuffered      = 0
+ 	fileReadData        = 0x0001
+ 	fileWriteData       = 0x0002
+ 	ioctlPluginHardware = (fileDeviceUnknown << 16) | ((fileReadData | fileWriteData) << 14) | (0x800 << 2) | methodBuffered
++	ioctlStopAttach     = (fileDeviceUnknown << 16) | ((fileReadData | fileWriteData) << 14) | (0x805 << 2) | methodBuffered
+ )
+ 
+ func attachLocalhostClientImpl(ctx context.Context, deviceExportMeta *usbip.ExportMeta, usbipServerPort uint16, useNativeIOCTL bool, logger *slog.Logger) (AutoAttachResult, error) {
+@@ -146,6 +169,14 @@ func attachViaIOCTL(_ context.Context, deviceExportMeta *usbip.ExportMeta, usbip
+ 
+ 	logger.Debug("Opened device handle")
+ 
++	if ended, err := stopFormerAttachAttempts(handle, busID, service); err != nil {
++		logger.Warn("Could not end attach attempts of an earlier build",
++			"busID", busID, "host", formerAttachHost, "error", err)
++	} else if ended > 0 {
++		logger.Info("Ended attach attempts of an earlier build",
++			"busID", busID, "host", formerAttachHost, "count", ended)
++	}
++
+ 	ioctlData := newAttachIOCTL(busID, service)
+ 	port, bytesReturned, err := submitAttachIOCTL(handle,
+ 		unsafe.Pointer(&ioctlData), ioctlData.Size, &ioctlData.PortOutput)
+@@ -177,6 +208,34 @@ func newAttachIOCTL(busID, service string) attachIOCTL {
+ 	return data
+ }
+ 
++func newStopFormerAttachIOCTL(busID, service string) stopAttachIOCTL {
++	data := stopAttachIOCTL{Size: uint32(unsafe.Sizeof(stopAttachIOCTL{}))}
++	copy(data.BusID[:], busID)
++	copy(data.Service[:], service)
++	copy(data.Host[:], formerAttachHost)
++	return data
++}
++
++func stopFormerAttachAttempts(handle windows.Handle, busID, service string) (int32, error) {
++	data := newStopFormerAttachIOCTL(busID, service)
++	var bytesReturned uint32
++	err := windows.DeviceIoControl(
++		handle,
++		ioctlStopAttach,
++		(*byte)(unsafe.Pointer(&data)),
++		data.Size,
++		(*byte)(unsafe.Pointer(&data)),
++		data.Size,
++		&bytesReturned,
++		nil,
++	)
++	if err == nil && bytesReturned != data.Size {
++		return 0, fmt.Errorf(
++			"usbip-win2 returned %d stop bytes; expected %d", bytesReturned, data.Size)
++	}
++	return data.Count, err
++}
++
+ func submitAttachIOCTL(handle windows.Handle, data unsafe.Pointer, size uint32,
+ 	portOutput *int32) (int32, uint32, error) {
+ 	var bytesReturned uint32
+diff --git a/internal/server/api/autoattach_windows_test.go b/internal/server/api/autoattach_windows_test.go
+index 9e151ac..59743d9 100644
+--- a/internal/server/api/autoattach_windows_test.go
++++ b/internal/server/api/autoattach_windows_test.go
+@@ -32,6 +32,24 @@ func TestNativeAttachNamesTheIPv4LoopbackAddress(t *testing.T) {
+ 	require.Equal(t, uint32(1120), data.Size)
+ }
+ 
++// The driver matches its pending attach attempts by host, service and bus ID.
++// Earlier builds attached to "localhost", so an attach to another host leaves
++// their attempts running, and each device they name is imported twice.
++func TestAttachEndsTheAttemptsOfBuildsThatUsedLocalhost(t *testing.T) {
++	require.Equal(t, uintptr(1104), unsafe.Sizeof(stopAttachIOCTL{}),
++		"usbip-win2 0.9.8.0 stop_attach_attempts ABI changed")
++	require.Equal(t, uintptr(1100), unsafe.Offsetof(stopAttachIOCTL{}.Count))
++	require.Equal(t, uint32(0x22E014), uint32(ioctlStopAttach))
++
++	stop := newStopFormerAttachIOCTL("1-1", "3241")
++	attach := newAttachIOCTL("1-1", "3241")
++	require.Equal(t, uint32(1104), stop.Size)
++	require.Equal(t, "localhost", windows.ByteSliceToString(stop.Host[:]))
++	require.NotEqual(t, attach.Host, stop.Host)
++	require.Equal(t, attach.BusID, stop.BusID)
++	require.Equal(t, attach.Service, stop.Service)
++}
++
+ func TestNativeAutoAttachResultCarriesExactPort(t *testing.T) {
+ 	got := AutoAttachResult{
+ 		USBIPPort: 7,
 -- 
 2.53.0.windows.2
 

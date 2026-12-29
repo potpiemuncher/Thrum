@@ -269,6 +269,12 @@ namespace DS4WinWPF.DS4Forms
 
         private void AutoProfVM_ScanProblem(object sender, string message)
         {
+            // So the same search can be tried again.
+            if (scanMenuItem != null)
+            {
+                scanMenuItem.Visibility = Visibility.Visible;
+            }
+
             Window owner = Window.GetWindow(this);
             if (owner != null)
             {
@@ -280,10 +286,15 @@ namespace DS4WinWPF.DS4Forms
             }
         }
 
+        // Hidden while its search runs and after it, since a second one finds the
+        // same programs.
+        private MenuItem scanMenuItem;
+
         private void SteamMenuItem_Click(object sender, RoutedEventArgs e)
         {
             this.IsEnabled = false;
-            steamMenuItem.Visibility = Visibility.Collapsed;
+            scanMenuItem = steamMenuItem;
+            scanMenuItem.Visibility = Visibility.Collapsed;
             programListLV.ItemsSource = null;
             autoProfVM.SearchFinished += AppsSearchFinished;
             autoProfVM.AddProgramsFromSteam(steamgamesdir);
@@ -309,7 +320,8 @@ namespace DS4WinWPF.DS4Forms
         private void StartMenuItem_Click(object sender, RoutedEventArgs e)
         {
             this.IsEnabled = false;
-            startMenuItem.Visibility = Visibility.Collapsed;
+            scanMenuItem = startMenuItem;
+            scanMenuItem.Visibility = Visibility.Collapsed;
             programListLV.ItemsSource = null;
             autoProfVM.SearchFinished += AppsSearchFinished;
             autoProfVM.AddProgramsFromStartMenu();
@@ -318,6 +330,7 @@ namespace DS4WinWPF.DS4Forms
         private void AppsSearchFinished(object sender, EventArgs e)
         {
             autoProfVM.SearchFinished -= AppsSearchFinished;
+            scanMenuItem = null;
             programListLV.ItemsSource = autoProfilesCollectionView;
         }
 

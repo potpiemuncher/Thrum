@@ -358,3 +358,16 @@ be checked.
 - Workflow actions are pinned to commits. The release is built by a job that can only read the repository; a small second job checks the files and publishes them.
 
 Build 0 warnings; 1,577 tests pass (1,208 before the review).
+
+## Remaining October fixes (2026-12-29)
+
+Work from 24 October that never reached the main branch, compared with it fix by fix. Most of it had been fixed there in another way. These were still missing:
+
+- A DualSense or DualShock 4 that reconnects while a virtual one is being plugged in is no longer taken for Thrum's own. It was ignored as a controller until Thrum was restarted, and its HidHide entry was removed. A virtual controller is now recognised by the usbip port it is on, not by having appeared at the right moment.
+- A PlayStation controller that has to wait for such a plug is looked for again afterwards. Before, it stayed away until the next device change.
+- A controller read that starts at the moment the device is closed no longer waits forever. A DualShock 4 Bluetooth write that is interrupted is taken back before its memory is used for something else.
+- App audio: stopping while a capture starts no longer leaves a capture running, and an error while stopping no longer closes Thrum.
+- Auto Profiles: any error during a search is reported. Errors from reading Start menu shortcuts closed Thrum. One bad shortcut does not stop the others, and the menu entry comes back so the search can be repeated.
+- Importing a profile over one of the same name keeps the old one as `<name>.xml.bak`, and a failed import leaves it as it was.
+
+Build 0 warnings; 1,632 tests pass.

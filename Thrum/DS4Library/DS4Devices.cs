@@ -175,18 +175,12 @@ namespace DS4Windows
         // Registry of Sony HID paths created by DS4Windows through VIIPER. These
         // complete USB/IP devices look physical to Windows and must never be
         // re-ingested as input, regardless of the selected virtual Sony persona.
-        private static readonly object ownVirtualLock = new object();
-        private static readonly HashSet<string> ownVirtualSonyPaths =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private static int pendingOwnVirtualSonyConnects;
-        private static long pendingOwnVirtualSonyTimestamp;
-        // Sony HID paths that were present before every pending connect began.
-        // None of them can be the output that is arriving, so the pending guard
-        // lets them through. Without this a physical DualSense (same VID/PID as
-        // the virtual one) was ignored for up to 15 s after any Sony output was
-        // plugged in, e.g. when Native PS5 mode plugged one and restarted the
-        // service straight away.
-        private static HashSet<string> pendingOwnVirtualSonyPriorPaths;
+        // A path enters only when Windows places it on its output's own usbip port.
+        // Comparing the pads before and after a plug once let in a physical
+        // Bluetooth pad that reconnected in between: it was refused as input and
+        // taken off the HidHide list for the rest of the session.
+        private static readonly OwnVirtualSonyRegistry ownVirtualSony =
+            new OwnVirtualSonyRegistry();
 
         // Moonlight/Sunshine DS4 streams report the Sony VID with one of these PIDs.
         private static readonly int[] VirtualDS4Pids = { 0x05C4, 0x09CC };
@@ -194,6 +188,11 @@ namespace DS4Windows
             { 0x05C4, 0x09CC, 0x0CE6, 0x0DF2 };
         private static readonly TimeSpan OwnVirtualSonyPendingTimeout =
             TimeSpan.FromSeconds(15);
+        // Declared after the timeout: static initializers run in text order.
+        private static readonly OwnVirtualSonyArrivalGate ownVirtualSonyArrivals =
+            new OwnVirtualSonyArrivalGate(Stopwatch.GetTimestamp,
+                (long)(OwnVirtualSonyPendingTimeout.TotalSeconds *
+                    Stopwatch.Frequency));
         private const string MoonlightVirtualDS4MacPrefix = "C0:13:37";
 
         internal static bool IsViiperSonyProductId(int productId)
@@ -201,176 +200,116 @@ namespace DS4Windows
             return ViiperSonyPids.Contains(productId);
         }
 
-        private static HashSet<string> SnapshotVirtualSonyPaths()
+        // Every supported Sony HID path, physical ones included; null when the
+        // enumeration itself failed, which is not the same as finding nothing.
+        private static IReadOnlyCollection<string> EnumerateViiperSonyCandidatePaths()
         {
-            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
+                List<string> paths = new List<string>();
                 foreach (HidDevice d in HidDevices.Enumerate(SONY_VID,
                     ViiperSonyPids))
                 {
-                    // VIIPER exposes a complete USB/IP composite device, so
-                    // Windows does not classify it as a software-enumerated
-                    // virtual HID. Snapshot every supported Sony path and identify
-                    // our output by the before/after difference instead.
-                    set.Add(d.DevicePath);
+                    if (!string.IsNullOrEmpty(d.DevicePath))
+                    {
+                        paths.Add(d.DevicePath);
+                    }
                 }
+
+                return paths;
             }
-            catch { /* enumeration best-effort; never throw into the plug path */ }
-            return set;
-        }
-
-        // Capture every supported Sony controller immediately before VIIPER
-        // creates one of our outputs. The before/after delta remains a fallback
-        // for transient PnP states where the USB/IP port cannot yet be resolved.
-        public static HashSet<string> SnapshotBeforeOwnVirtualSony()
-        {
-            HashSet<string> before = SnapshotVirtualSonyPaths();
-            return before;
-        }
-
-        /// <param name="beforePaths">The snapshot taken just before the
-        /// connect (<see cref="SnapshotBeforeOwnVirtualSony"/>).</param>
-        public static void BeginOwnVirtualSonyConnect(HashSet<string> beforePaths)
-        {
-            lock (ownVirtualLock)
+            catch
             {
-                IEnumerable<string> before = beforePaths ?? Enumerable.Empty<string>();
-                if (!IsPendingWindowOpen() || pendingOwnVirtualSonyPriorPaths == null)
-                {
-                    pendingOwnVirtualSonyPriorPaths =
-                        new HashSet<string>(before, StringComparer.OrdinalIgnoreCase);
-                }
-                else
-                {
-                    // An earlier connect's output may have arrived after its
-                    // snapshot and be in this one; only paths in every
-                    // snapshot are known not to be arriving outputs.
-                    pendingOwnVirtualSonyPriorPaths.IntersectWith(before);
-                }
-
-                pendingOwnVirtualSonyConnects++;
-                pendingOwnVirtualSonyTimestamp = Stopwatch.GetTimestamp();
+                return null;
             }
         }
 
+        internal static UsbipAncestry ResolveUsbIpAncestry(string devicePath)
+        {
+            try
+            {
+                bool resolved = Global.TryResolveUsbIpWin2Device(devicePath,
+                    out bool usbIpWin2AncestorFound, out int port);
+                return UsbipAncestry.FromProbe(resolved,
+                    usbIpWin2AncestorFound, port);
+            }
+            catch
+            {
+                return UsbipAncestry.Unknown;
+            }
+        }
+
+        public static void BeginOwnVirtualSonyConnect()
+        {
+            ownVirtualSonyArrivals.Begin();
+        }
+
+        // May raise DeferredSonyArrivalRescanOwed on the calling thread.
         public static void EndOwnVirtualSonyConnect()
         {
-            lock (ownVirtualLock)
-            {
-                if (pendingOwnVirtualSonyConnects > 0)
-                {
-                    pendingOwnVirtualSonyConnects--;
-                }
-
-                if (pendingOwnVirtualSonyConnects == 0)
-                {
-                    pendingOwnVirtualSonyPriorPaths = null;
-                }
-            }
+            ownVirtualSonyArrivals.End();
         }
 
-        /// <summary>
-        /// True while <paramref name="devicePath"/> could be a VIIPER Sony
-        /// output that is still arriving: a connect is pending and the path was
-        /// not there before it began.
-        /// </summary>
-        internal static bool IsOwnVirtualSonyConnectPending(string devicePath)
+        // Raised when Sony arrivals deferred during VIIPER output creation are
+        // owed a rescan. Handlers queue it; they must not scan inline, because
+        // a failed plug ends its pending creation under OutputSlotManager's lock.
+        internal static event Action DeferredSonyArrivalRescanOwed
         {
-            lock (ownVirtualLock)
-            {
-                if (!IsPendingWindowOpen())
-                {
-                    return false;
-                }
-
-                return pendingOwnVirtualSonyPriorPaths == null ||
-                    string.IsNullOrEmpty(devicePath) ||
-                    !pendingOwnVirtualSonyPriorPaths.Contains(devicePath);
-            }
+            add => ownVirtualSonyArrivals.RescanOwed += value;
+            remove => ownVirtualSonyArrivals.RescanOwed -= value;
         }
 
-        // Caller holds ownVirtualLock.
-        private static bool IsPendingWindowOpen()
+        internal static bool TryTakeDeferredSonyArrivalRescan(
+            bool serviceAcceptsRescan)
         {
-            if (pendingOwnVirtualSonyConnects <= 0)
-            {
-                return false;
-            }
-
-            long elapsed = Stopwatch.GetTimestamp() -
-                pendingOwnVirtualSonyTimestamp;
-            long timeoutTicks = (long)(OwnVirtualSonyPendingTimeout.
-                TotalSeconds * Stopwatch.Frequency);
-            return elapsed < timeoutTicks;
+            return ownVirtualSonyArrivals.TryTakeOwedRescan(serviceAcceptsRescan);
         }
 
         // VIIPER presents a complete USB composite device through USBIP. Windows can
         // take several seconds to bind usbccgp, HID, and UAC after the API call has
         // returned, so registration must outlive Connect() without blocking startup.
-        // The pending guard rejects the arriving virtual HID immediately; the path
-        // registry then keeps rejecting it for the rest of that output's lifetime.
-        public static void RegisterOwnVirtualSonyAsync(
-            HashSet<string> beforePaths,
+        // The pending gate defers the arriving virtual HID, and any other arrival
+        // not proven physical, until this worker ends. The path registry then
+        // keeps rejecting the HID for the rest of that output's lifetime.
+        //
+        // currentOwnedPort reports the output's usbip port while it still owns
+        // it (-1 once disconnected). Only HIDs whose ancestry places them on that
+        // port, while ViiperUsbipPortManager still lists it, are recorded or
+        // handed to registeredCallback. Cancel the returned registration when
+        // the output is removed so stale work can claim nothing afterwards.
+        internal static OwnVirtualSonyRegistration RegisterOwnVirtualSonyAsync(
+            Func<int> currentOwnedPort,
             Action<IReadOnlyCollection<string>> registeredCallback = null)
         {
+            OwnVirtualSonyRegistration registration =
+                new OwnVirtualSonyRegistration(ownVirtualSony, currentOwnedPort,
+                    EnumerateViiperSonyCandidatePaths, ResolveUsbIpAncestry,
+                    ViiperUsbipPortManager.IsActivePort,
+                    System.Threading.Thread.Sleep);
             var worker = new System.Threading.Thread(() =>
             {
                 try
                 {
-                    HashSet<string> after = null;
-                    bool foundNew = false;
-                    for (int attempt = 0; attempt < 300 && !foundNew; attempt++)
-                    {
-                        after = SnapshotVirtualSonyPaths();
-                        foreach (string path in after)
-                        {
-                            if (beforePaths == null || !beforePaths.Contains(path))
-                            {
-                                foundNew = true;
-                                break;
-                            }
-                        }
-
-                        if (!foundNew)
-                        {
-                            System.Threading.Thread.Sleep(50);
-                        }
-                    }
-
-                    if (after == null)
+                    OwnVirtualSonyRegistrationOutcome outcome = registration.Run(
+                        registeredCallback,
+                        message => AppLogger.LogToGui(message, true));
+                    if (registration.IsCancelled)
                     {
                         return;
                     }
 
-                    List<string> registeredPaths = new List<string>();
-                    lock (ownVirtualLock)
+                    if (outcome == OwnVirtualSonyRegistrationOutcome.TimedOut)
                     {
-                        foreach (string path in after)
-                        {
-                            if (beforePaths == null || !beforePaths.Contains(path))
-                            {
-                                ownVirtualSonyPaths.Add(path);
-                                registeredPaths.Add(path);
-                            }
-                        }
-
-                        ownVirtualSonyPaths.RemoveWhere(path =>
-                            !after.Contains(path));
+                        AppLogger.LogToGui(
+                            $"Windows did not show the virtual PlayStation controller on usbip port {registration.ExpectedPort} within " +
+                            $"{OwnVirtualSonyPendingTimeout.TotalSeconds:0} seconds. If games do not see it, HidHide may be hiding it.",
+                            false);
                     }
-
-                    if (registeredPaths.Count > 0 && registeredCallback != null)
+                    else if (outcome == OwnVirtualSonyRegistrationOutcome.NoOwnedPort)
                     {
-                        try
-                        {
-                            registeredCallback(registeredPaths);
-                        }
-                        catch (Exception ex)
-                        {
-                            AppLogger.LogToGui(
-                                $"VIIPER virtual Sony visibility cleanup failed: {ex.Message}",
-                                true);
-                        }
+                        AppLogger.LogToGui(
+                            "The virtual PlayStation controller did not say which usbip port it is on. If games do not see it, HidHide may be hiding it.",
+                            false);
                     }
                 }
                 finally
@@ -393,11 +332,14 @@ namespace DS4Windows
                 EndOwnVirtualSonyConnect();
                 throw;
             }
+
+            return registration;
         }
 
-        // True if devicePath belongs to a currently owned VIIPER Sony output.
-        // Match the active USB/IP port first so delayed HID enumeration and
-        // DualSense/Edge personas cannot bypass the path-delta fallback.
+        // True if devicePath belongs to a VIIPER Sony output of this session.
+        // Registry entries carry affirmative usbip-win2 ancestry, so they stay
+        // valid while a later ancestry query is momentarily unreadable; the
+        // active-port match covers a HID not yet registered.
         public static bool IsOwnVirtualDevice(string devicePath)
         {
             if (string.IsNullOrEmpty(devicePath))
@@ -405,17 +347,30 @@ namespace DS4Windows
                 return false;
             }
 
-            lock (ownVirtualLock)
+            if (ownVirtualSony.Contains(devicePath))
             {
-                if (ownVirtualSonyPaths.Count > 0 &&
-                    ownVirtualSonyPaths.Contains(devicePath))
-                {
-                    return true;
-                }
+                return true;
             }
 
             return Global.TryGetUsbIpWin2Port(devicePath, out int port) &&
                 ViiperUsbipPortManager.IsActivePort(port);
+        }
+
+        // The HidHide exemption gate: re-proves, at the moment of exemption,
+        // that the path is a registered output still on its active port.
+        internal static bool IsConfirmedOwnVirtualSonyOutput(string devicePath)
+        {
+            return ownVirtualSony.ConfirmOwnedForExemption(devicePath,
+                ResolveUsbIpAncestry, ViiperUsbipPortManager.IsActivePort);
+        }
+
+        // The cheap last check immediately before HidHide is written, for a
+        // path IsConfirmedOwnVirtualSonyOutput already proved: its output has
+        // not been removed since. No PnP query.
+        internal static bool IsOwnVirtualSonyOutputStillOwned(string devicePath)
+        {
+            return ownVirtualSony.IsStillOwnedForExemption(devicePath,
+                ViiperUsbipPortManager.IsActivePort);
         }
 
         private static bool HasMoonlightVirtualDS4Identity(HidDevice hDevice, string serial)
@@ -460,9 +415,14 @@ namespace DS4Windows
 
             bool isVirtualDevice = Global.CheckIfVirtualDevice(hDevice.DevicePath);
 
+            // While a VIIPER Sony output is being created, its HID can arrive
+            // before its ancestry is readable, so an arrival not proven physical
+            // waits, and the gate owes a rescan once creation ends. A pad that a
+            // completed walk places outside usbip-win2 is not held back.
             if (hDevice.Attributes.VendorId == SONY_VID &&
                 IsViiperSonyProductId(hDevice.Attributes.ProductId) &&
-                IsOwnVirtualSonyConnectPending(devicePath))
+                ownVirtualSonyArrivals.ShouldDefer(
+                    () => ResolveUsbIpAncestry(devicePath)))
             {
                 return false;
             }
@@ -698,6 +658,11 @@ namespace DS4Windows
                 DisabledDevices.Clear();
                 serialDevices.Clear();
             }
+
+            // Forget the outputs that are gone. One that Windows still lists is
+            // being taken down and stays refused.
+            ownVirtualSony.PruneEnded(EnumerateViiperSonyCandidatePaths(),
+                ViiperUsbipPortManager.IsActivePort);
         }
 
         // Called when devices is disconnected, timed out or has input reading failure

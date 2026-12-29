@@ -66,6 +66,11 @@ namespace DS4Windows
         private ReaderWriterLockSlim queueLocker;
         private readonly Action<IReadOnlyCollection<string>>
             virtualSonyRegisteredCallback;
+        // Virtual Sony outputs and the search for their HID. Guarded by
+        // queueLocker, like the slot maps.
+        private readonly Dictionary<OutputDevice, OwnVirtualSonyRegistration>
+            virtualSonyRegistrations =
+                new Dictionary<OutputDevice, OwnVirtualSonyRegistration>();
 
         public bool RunningQueue { get => queuedTasks > 0; }
         public OutSlotDevice[] OutputSlots { get => outputSlots; }
@@ -111,8 +116,37 @@ namespace DS4Windows
                 ControlService.StartupDiag("OutputSlotManager.Stop timed out waiting for queued output task");
             }
 
+            using (WriteLocker locker = new WriteLocker(queueLocker))
+            {
+                foreach (OwnVirtualSonyRegistration registration in
+                    virtualSonyRegistrations.Values)
+                {
+                    registration.Cancel();
+                }
+
+                virtualSonyRegistrations.Clear();
+            }
+
             deviceDict.Clear();
             revDeviceDict.Clear();
+        }
+
+        // -1 once Disconnect() has let go of the stream.
+        private static Func<int> CreateOwnedUsbipPortProbe(OutputDevice outputDevice)
+        {
+            ViiperOutDevice viiperOutput = outputDevice as ViiperOutDevice;
+            return () => viiperOutput?.DirectSpeakerUsbipPort ?? -1;
+        }
+
+        // Caller holds queueLocker.
+        private void CancelVirtualSonyRegistration(OutputDevice outputDevice)
+        {
+            if (outputDevice != null &&
+                virtualSonyRegistrations.Remove(outputDevice,
+                    out OwnVirtualSonyRegistration registration))
+            {
+                registration.Cancel();
+            }
         }
 
         public OutputDevice AllocateController(OutContType contType)
@@ -176,14 +210,13 @@ namespace DS4Windows
                 {
                     // Record every VIIPER Sony output so its complete USB/IP
                     // HID cannot be re-ingested as a physical input.
-                    HashSet<string> beforeVirtualSony = null;
-                    if (contType == OutContType.ViiperDS4 ||
+                    bool registerVirtualSony =
+                        contType == OutContType.ViiperDS4 ||
                         contType == OutContType.ViiperDualSense ||
-                        contType == OutContType.ViiperDualSenseEdge)
+                        contType == OutContType.ViiperDualSenseEdge;
+                    if (registerVirtualSony)
                     {
-                        beforeVirtualSony = DS4Devices.
-                            SnapshotBeforeOwnVirtualSony();
-                        DS4Devices.BeginOwnVirtualSonyConnect(beforeVirtualSony);
+                        DS4Devices.BeginOwnVirtualSonyConnect();
                     }
 
                     try
@@ -199,7 +232,7 @@ namespace DS4Windows
                         //queuedTasks--;
                         AppLogger.LogToGui($"Failed to plug in virtual {contType.ToDisplayName()} controller: {e.Message}", true);
 
-                        if (beforeVirtualSony != null)
+                        if (registerVirtualSony)
                         {
                             DS4Devices.EndOwnVirtualSonyConnect();
                         }
@@ -209,7 +242,7 @@ namespace DS4Windows
                     catch (Exception e)
                     {
                         AppLogger.LogToGui($"Failed to plug in virtual {contType.ToDisplayName()} controller: {e.Message}", true);
-                        if (beforeVirtualSony != null)
+                        if (registerVirtualSony)
                         {
                             DS4Devices.EndOwnVirtualSonyConnect();
                         }
@@ -217,13 +250,15 @@ namespace DS4Windows
                         return;
                     }
 
-                    if (beforeVirtualSony != null)
+                    if (registerVirtualSony)
                     {
-                        DS4Devices.RegisterOwnVirtualSonyAsync(
-                            beforeVirtualSony, virtualSonyRegisteredCallback);
+                        CancelVirtualSonyRegistration(outputDevice);
                         // The asynchronous registration worker now owns the
                         // matching EndOwnVirtualSonyConnect call.
-                        beforeVirtualSony = null;
+                        virtualSonyRegistrations[outputDevice] =
+                            DS4Devices.RegisterOwnVirtualSonyAsync(
+                                CreateOwnedUsbipPortProbe(outputDevice),
+                                virtualSonyRegisteredCallback);
                     }
 
                     AppLogger.LogToGui($"Plugging in virtual {contType.ToDisplayName()} Controller in output slot #{slot + 1}", false);
@@ -267,6 +302,8 @@ namespace DS4Windows
                     outputDevices[slot] = null;
                     deviceDict.Remove(slot);
                     revDeviceDict.Remove(outputDevice);
+                    // Before Disconnect frees the usbip port for another output.
+                    CancelVirtualSonyRegistration(outputDevice);
 
                     ControlService.StartupDiag($"OutputSlotManager.RemoveFeedbacks begin slot={slot + 1}");
                     outputDevice.RemoveFeedbacks();
@@ -405,6 +442,7 @@ namespace DS4Windows
                     if (device.OutputDevice != null)
                     {
                         outputDevices[slotIdx] = null;
+                        CancelVirtualSonyRegistration(device.OutputDevice);
                         device.OutputDevice.Disconnect();
 
                         device.DetachDevice();

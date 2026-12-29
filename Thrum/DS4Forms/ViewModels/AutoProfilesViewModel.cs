@@ -179,16 +179,17 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         // dispatcher and close the app, and SearchFinished never fired, so the
         // page stayed disabled. Folders below the chosen one that cannot be
         // read are skipped by ScanOptions; this catches the chosen folder
-        // itself being unreadable or gone (removed drive, offline share).
-        private async void RunScan(Action scan)
+        // itself being unreadable or gone (removed drive, offline share), and
+        // everything else: reading shortcuts goes through Windows Script Host,
+        // which has errors of its own.
+        internal async void RunScan(Action scan)
         {
             AutoProfileSystemChange?.Invoke(this, false);
             try
             {
                 await Task.Run(scan);
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
-                ex is ArgumentException || ex is SecurityException)
+            catch (Exception ex)
             {
                 AppLogger.LogToGui($"Auto Profiles could not finish looking for programs: {ex.Message}", true);
                 ScanProblem?.Invoke(this,
@@ -228,14 +229,36 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             List<string> lnkpaths = new List<string>();
             lnkpaths.AddRange(Directory.EnumerateFiles(path, "*.lnk", ScanOptions));
             lnkpaths.AddRange(Directory.EnumerateFiles(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu) + "\\Programs", "*.lnk", ScanOptions));
-            List<string> exepaths = new List<string>();
-            foreach(string link in lnkpaths)
+            List<string> exepaths = ReadShortcuts(lnkpaths, GetTargetPath, out Exception failure);
+            ScanApps(exepaths);
+            if (failure != null)
             {
-                string target = GetTargetPath(link);
-                exepaths.Add(target);
+                throw new IOException($"a shortcut could not be read. {failure.Message}", failure);
+            }
+        }
+
+        /// <summary>
+        /// The programs that shortcuts point at. One that cannot be read does not
+        /// stop the others.
+        /// </summary>
+        internal static List<string> ReadShortcuts(IEnumerable<string> links,
+            Func<string, string> readTarget, out Exception failure)
+        {
+            failure = null;
+            List<string> targets = new List<string>();
+            foreach (string link in links)
+            {
+                try
+                {
+                    targets.Add(readTarget(link));
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
             }
 
-            ScanApps(exepaths);
+            return targets;
         }
 
         private void AddAppsFromLocation(string path)

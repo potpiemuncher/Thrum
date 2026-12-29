@@ -415,6 +415,7 @@ namespace DS4WinWPF.DS4Forms
             App.rootHub.PreServiceStop += PrepareForServiceStop;
             App.rootHub.OutputslotMan.SlotAssigned += OutputSlot_RuntimeChanged;
             App.rootHub.OutputslotMan.SlotUnassigned += OutputSlot_RuntimeChanged;
+            DS4Devices.DeferredSonyArrivalRescanOwed += QueueOwedDeferredSonyArrivalRescan;
             //root.rootHubtest.RunningChanged += ControlServiceChanged;
             conLvViewModel.ControllerCol.CollectionChanged += ControllerCol_CollectionChanged;
             AppLogger.TrayIconLog += ShowNotification;
@@ -531,6 +532,9 @@ Suspend support not enabled.", true);
             }
 
             CheckAutoProfileStatus();
+
+            // For a controller that arrived while the service was stopping.
+            QueueOwedDeferredSonyArrivalRescan();
 
             if (!HasManagedInputController())
             {
@@ -1742,6 +1746,7 @@ Suspend support not enabled.", true);
         {
             ViiperSetupManager.InstallerFinished -= ViiperSetupManager_InstallerFinished;
             ViiperSetupManager.ConfirmRestart = null;
+            DS4Devices.DeferredSonyArrivalRescanOwed -= QueueOwedDeferredSonyArrivalRescan;
             CancelBoundedHotplugRecovery();
             overviewProfileSaveTimer.Stop();
             overviewStatusRefreshTimer.Stop();
@@ -2127,6 +2132,22 @@ Suspend support not enabled.", true);
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// A Sony controller that arrives while a virtual one is being plugged in
+        /// may have to wait. Windows does not announce it again, so look again
+        /// when the plug is done. Called on other threads, also under
+        /// OutputSlotManager's lock: only queue here.
+        /// </summary>
+        private void QueueOwedDeferredSonyArrivalRescan()
+        {
+            ControlService service = Program.rootHub;
+            if (DS4Devices.TryTakeDeferredSonyArrivalRescan(
+                service != null && service.running && Global.runHotPlug))
+            {
+                QueueHotplugScan(queueBehindActiveScan: true);
+            }
         }
 
         private static bool HasManagedInputController()
@@ -3304,11 +3325,11 @@ Suspend support not enabled.", true);
                         if (removeLaunchProgram && importedDoc != null)
                         {
                             importedDoc.SelectSingleNode("/*/LaunchProgram").InnerText = string.Empty;
-                            importedDoc.Save(destination);
+                            ProfileImport.Write(files[i], destination, importedDoc);
                         }
                         else
                         {
-                            File.Copy(files[i], destination, true);
+                            ProfileImport.Write(files[i], destination, null);
                         }
                     }
                     catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||

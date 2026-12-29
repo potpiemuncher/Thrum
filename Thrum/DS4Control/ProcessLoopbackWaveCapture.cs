@@ -1,5 +1,4 @@
 using NAudio.CoreAudioApi;
-using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 using System;
 using System.Diagnostics;
@@ -19,13 +18,14 @@ namespace DS4Windows
         public const string EndpointPrefix = "DS4Windows:AudioHapticsApp:";
         public const string AutomaticEndpointPrefix =
             "DS4Windows:AudioHapticsAuto:";
-        private const int CaptureBufferMilliseconds = 5;
-        private const int DetectionIntervalMilliseconds = 500;
         private readonly int fixedProcessId;
-        private readonly int automaticSlot = -1;
+        private readonly int automaticSlot;
         private readonly AudioHapticsProfileSettings automaticSettings;
-        private readonly AutomaticGameAudioDetector automaticDetector;
+        private readonly IProcessLoopbackEnvironment environment;
+        private readonly int detectionIntervalMilliseconds;
+        private readonly int retirementJoinMilliseconds;
         private readonly object sessionLock = new();
+        private readonly object stopLock = new();
         private readonly ManualResetEvent stopped = new(false);
         private readonly LastUserCleanup stoppedCleanup;
         private int stoppedReleased;
@@ -37,29 +37,39 @@ namespace DS4Windows
         private int disposed;
 
         public ProcessLoopbackWaveCapture(int processId)
+            : this(processId, -1, null, new SystemProcessLoopbackEnvironment())
         {
-            if (processId <= 0)
+        }
+
+        /// <param name="processId">The application to capture, when
+        /// <paramref name="automaticSlot"/> is negative.</param>
+        /// <param name="automaticSlot">The controller slot whose game is looked
+        /// for, or -1.</param>
+        /// <param name="retirementJoinMilliseconds">How long stopping waits for
+        /// each thread.</param>
+        internal ProcessLoopbackWaveCapture(int processId, int automaticSlot,
+            AudioHapticsProfileSettings settings,
+            IProcessLoopbackEnvironment environment,
+            int detectionIntervalMilliseconds = 500,
+            int retirementJoinMilliseconds = 1200)
+        {
+            if (automaticSlot >= Global.TEST_PROFILE_ITEM_COUNT)
+            {
+                throw new ArgumentOutOfRangeException(nameof(automaticSlot));
+            }
+
+            if (automaticSlot < 0 && processId <= 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(processId));
             }
 
             fixedProcessId = processId;
-            WaveFormat = new WaveFormat(CaptureSampleRate, 16, 2);
-            stoppedCleanup = new LastUserCleanup(stopped.Dispose);
-        }
-
-        private ProcessLoopbackWaveCapture(int automaticSlot,
-            AudioHapticsProfileSettings settings)
-        {
-            if (automaticSlot < 0 ||
-                automaticSlot >= Global.TEST_PROFILE_ITEM_COUNT)
-            {
-                throw new ArgumentOutOfRangeException(nameof(automaticSlot));
-            }
             this.automaticSlot = automaticSlot;
             automaticSettings = (settings ??
                 new AudioHapticsProfileSettings()).Clone();
-            automaticDetector = new AutomaticGameAudioDetector();
+            this.environment = environment;
+            this.detectionIntervalMilliseconds = detectionIntervalMilliseconds;
+            this.retirementJoinMilliseconds = retirementJoinMilliseconds;
             WaveFormat = new WaveFormat(CaptureSampleRate, 16, 2);
             stoppedCleanup = new LastUserCleanup(stopped.Dispose);
         }
@@ -85,6 +95,7 @@ namespace DS4Windows
             AudioClientStreamFlags.AutoConvertPcm |
             AudioClientStreamFlags.SrcDefaultQuality;
         public int CurrentProcessId => Volatile.Read(ref currentProcessId);
+        internal Thread MonitorThread => monitorThread;
         public string CurrentSourceDisplayName
         {
             get
@@ -98,7 +109,9 @@ namespace DS4Windows
             SourceChanged;
 
         public static ProcessLoopbackWaveCapture CreateAutomatic(int slot) =>
-            new(slot, Global.store.audioHapticsSettings[slot]);
+            new(0, slot >= 0 ? slot : throw new ArgumentOutOfRangeException(nameof(slot)),
+                Global.store.audioHapticsSettings[slot],
+                new SystemProcessLoopbackEnvironment());
 
         public void StartRecording()
         {
@@ -130,18 +143,25 @@ namespace DS4Windows
             else
             {
                 SwitchToProcess(fixedProcessId,
-                    DescribeProcess(fixedProcessId), "selected app");
+                    environment.DescribeProcess(fixedProcessId), "selected app");
             }
         }
 
         public void StopRecording()
         {
-            if (Interlocked.Exchange(ref disposed, 1) != 0)
+            // Together: a Dispose on another thread returns early from here and
+            // frees the event.
+            lock (stopLock)
             {
-                return;
+                if (disposed != 0)
+                {
+                    return;
+                }
+
+                Volatile.Write(ref disposed, 1);
+                stopped.Set();
             }
 
-            stopped.Set();
             ProcessCaptureSession oldSession;
             lock (sessionLock)
             {
@@ -159,7 +179,7 @@ namespace DS4Windows
             if (monitorThread?.IsAlive == true &&
                 !ReferenceEquals(Thread.CurrentThread, monitorThread))
             {
-                monitorThread.Join(1200);
+                monitorThread.Join(retirementJoinMilliseconds);
             }
         }
 
@@ -315,17 +335,17 @@ namespace DS4Windows
                 {
                     int current = CurrentProcessId;
                     GameAudioCandidate candidate = null;
-                    bool detected = automaticDetector.TryDetect(current,
+                    bool detected = environment.TryDetectGame(current,
                         out candidate);
                     if (!detected && current == 0)
                     {
-                        int fallback = ResolveProcessId(automaticSettings);
+                        int fallback = environment.ResolveFallbackProcessId(automaticSettings);
                         if (fallback > 0)
                         {
                             candidate = new GameAudioCandidate
                             {
                                 ProcessId = fallback,
-                                DisplayName = DescribeProcess(fallback),
+                                DisplayName = environment.DescribeProcess(fallback),
                                 Evidence = GameDetectionEvidence.None,
                             };
                             detected = true;
@@ -366,6 +386,11 @@ namespace DS4Windows
                             }
                             catch (Exception exception)
                             {
+                                if (Volatile.Read(ref disposed) != 0)
+                                {
+                                    break;
+                                }
+
                                 if (candidate.ProcessId != failedProcessId)
                                 {
                                     failedProcessId = candidate.ProcessId;
@@ -386,13 +411,13 @@ namespace DS4Windows
                         }
                     }
                     else if (current > 0 && ++misses >= 10 &&
-                        !ProcessIsAlive(current))
+                        !environment.IsProcessAlive(current))
                     {
                         ClearCurrentSession();
                         misses = 0;
                     }
 
-                    if (stopped.WaitOne(DetectionIntervalMilliseconds)) break;
+                    if (stopped.WaitOne(detectionIntervalMilliseconds)) break;
                 }
             }
             catch (Exception exception)
@@ -404,13 +429,29 @@ namespace DS4Windows
                 // and is dropped.
                 if (Volatile.Read(ref disposed) == 0)
                 {
-                    RecordingStopped?.Invoke(this,
-                        new StoppedEventArgs(exception));
+                    Contain(() => RecordingStopped?.Invoke(this,
+                        new StoppedEventArgs(exception)));
                 }
             }
             finally
             {
                 stoppedCleanup.Release();
+            }
+        }
+
+        // For what is announced from a thread of this class: an exception that
+        // escapes there ends the app.
+        private static void Contain(Action notify)
+        {
+            try
+            {
+                notify();
+            }
+            catch (Exception failure)
+            {
+                AppLogger.LogToGui(
+                    $"App audio stopped, and stopping what used it failed: {failure.Message}",
+                    true);
             }
         }
 
@@ -425,6 +466,7 @@ namespace DS4Windows
 
             ProcessCaptureSession replacement = null;
             replacement = new ProcessCaptureSession(processId, WaveFormat,
+                environment, retirementJoinMilliseconds,
                 (buffer, count) => OnSessionData(replacement, buffer, count),
                 (_, exception) => OnSessionStopped(replacement, exception));
             ProcessCaptureSession oldSession;
@@ -443,14 +485,16 @@ namespace DS4Windows
                 session = replacement;
                 currentProcessId = processId;
                 currentSourceDisplayName = string.IsNullOrWhiteSpace(
-                    displayName) ? DescribeProcess(processId) : displayName;
+                    displayName) ? environment.DescribeProcess(processId) : displayName;
             }
+            bool running;
             try
             {
-                replacement.Start();
+                running = replacement.Start();
             }
             catch
             {
+                bool restored = false;
                 lock (sessionLock)
                 {
                     if (ReferenceEquals(session, replacement))
@@ -458,12 +502,23 @@ namespace DS4Windows
                         session = oldSession;
                         currentProcessId = oldProcessId;
                         currentSourceDisplayName = oldDisplayName;
+                        restored = true;
                     }
                 }
                 replacement.Dispose();
+                if (!restored)
+                {
+                    // Stopped meanwhile: only this method still knows it.
+                    oldSession?.Dispose();
+                }
                 throw;
             }
             oldSession?.Dispose();
+            if (!running || Volatile.Read(ref disposed) != 0)
+            {
+                return;
+            }
+
             string selector = automaticSlot >= 0 ?
                 "Automatic game audio" : "App audio";
             AppLogger.LogToGui(
@@ -485,6 +540,11 @@ namespace DS4Windows
                 currentSourceDisplayName = string.Empty;
             }
             oldSession?.Dispose();
+            if (Volatile.Read(ref disposed) != 0)
+            {
+                return;
+            }
+
             SourceChanged?.Invoke(this,
                 new ProcessAudioSourceChangedEventArgs(0,
                     "Waiting for a detected game", "waiting"));
@@ -529,59 +589,44 @@ namespace DS4Windows
             }
         }
 
-        private static bool ProcessIsAlive(int processId)
+        internal sealed class ProcessCaptureSession : IDisposable
         {
-            try
-            {
-                using Process process = Process.GetProcessById(processId);
-                return !process.HasExited;
-            }
-            catch { return false; }
-        }
-
-        private static string DescribeProcess(int processId)
-        {
-            try
-            {
-                using Process process = Process.GetProcessById(processId);
-                return !string.IsNullOrWhiteSpace(process.MainWindowTitle)
-                    ? process.MainWindowTitle : process.ProcessName;
-            }
-            catch { return $"process {processId}"; }
-        }
-
-        private sealed class ProcessCaptureSession : IDisposable
-        {
-            private readonly AudioClient audioClient;
-            private readonly AudioCaptureClient captureClient;
+            private readonly IProcessLoopbackCaptureClient client;
             private readonly EventWaitHandle captureEvent = new(false,
                 EventResetMode.AutoReset);
             private readonly ManualResetEvent stopped = new(false);
             private readonly Thread captureThread;
             private readonly LastUserCleanup cleanup;
+            private readonly object startLock = new();
             private readonly WaveFormat waveFormat;
+            private readonly int retirementJoinMilliseconds;
             private readonly Action<byte[], int> dataAvailable;
             private readonly Action<int, Exception> recordingStopped;
             private byte[] scratch = Array.Empty<byte>();
             private int disposed;
 
             public ProcessCaptureSession(int processId, WaveFormat waveFormat,
+                IProcessLoopbackEnvironment environment,
+                int retirementJoinMilliseconds,
                 Action<byte[], int> dataAvailable,
                 Action<int, Exception> recordingStopped)
             {
                 ProcessId = processId;
                 this.waveFormat = waveFormat;
+                this.retirementJoinMilliseconds = retirementJoinMilliseconds;
                 this.dataAvailable = dataAvailable;
                 this.recordingStopped = recordingStopped;
-                audioClient = ProcessLoopbackAudioClient.Activate(processId,
-                    TimeSpan.FromSeconds(5));
-                audioClient.Initialize(AudioClientShareMode.Shared,
-                    CaptureStreamFlags,
-                    CaptureBufferMilliseconds * 10000L, 0, waveFormat,
-                    Guid.Empty);
-                audioClient.SetEventHandle(
-                    captureEvent.SafeWaitHandle.DangerousGetHandle());
-                captureClient = audioClient.AudioCaptureClient;
+                try
+                {
+                    client = environment.Activate(processId, waveFormat,
+                        captureEvent.SafeWaitHandle.DangerousGetHandle());
+                }
+                catch
+                {
+                    captureEvent.Dispose();
+                    stopped.Dispose();
+                    throw;
+                }
                 cleanup = new LastUserCleanup(ReleaseResources);
                 captureThread = new Thread(CaptureLoop)
                 {
@@ -593,19 +638,30 @@ namespace DS4Windows
 
             public int ProcessId { get; }
 
-            public void Start()
+            /// <returns>False when it was disposed first. Nothing has started
+            /// then.</returns>
+            public bool Start()
             {
-                cleanup.AddUser();
-                try
+                lock (startLock)
                 {
-                    captureThread.Start();
+                    if (disposed != 0)
+                    {
+                        return false;
+                    }
+
+                    cleanup.AddUser();
+                    try
+                    {
+                        captureThread.Start();
+                    }
+                    catch
+                    {
+                        cleanup.Release();
+                        throw;
+                    }
+                    client.Start();
+                    return true;
                 }
-                catch
-                {
-                    cleanup.Release();
-                    throw;
-                }
-                audioClient.Start();
             }
 
             private void CaptureLoop()
@@ -636,7 +692,8 @@ namespace DS4Windows
                     {
                         if (Volatile.Read(ref disposed) == 0)
                         {
-                            recordingStopped?.Invoke(ProcessId, stoppedWith);
+                            Contain(() => recordingStopped?.Invoke(
+                                ProcessId, stoppedWith));
                         }
                     }
                     finally
@@ -650,11 +707,11 @@ namespace DS4Windows
             {
                 while (Volatile.Read(ref disposed) == 0)
                 {
-                    int nextFrames = captureClient.GetNextPacketSize();
+                    int nextFrames = client.GetNextPacketSize();
                     if (nextFrames <= 0) return;
-                    IntPtr buffer = captureClient.GetBuffer(
+                    IntPtr buffer = client.GetBuffer(
                         out int framesAvailable,
-                        out AudioClientBufferFlags flags, out _, out _);
+                        out AudioClientBufferFlags flags);
                     try
                     {
                         int byteCount = checked(framesAvailable *
@@ -670,20 +727,24 @@ namespace DS4Windows
                     }
                     finally
                     {
-                        captureClient.ReleaseBuffer(framesAvailable);
+                        client.ReleaseBuffer(framesAvailable);
                     }
                 }
             }
 
             public void Dispose()
             {
-                if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-                stopped.Set();
-                try { audioClient.Stop(); } catch { }
+                lock (startLock)
+                {
+                    if (disposed != 0) return;
+                    Volatile.Write(ref disposed, 1);
+                    stopped.Set();
+                    try { client.Stop(); } catch { }
+                }
                 captureEvent.Set();
                 if (captureThread.IsAlive &&
                     !ReferenceEquals(Thread.CurrentThread, captureThread))
-                    captureThread.Join(1200);
+                    captureThread.Join(retirementJoinMilliseconds);
                 // A callback that waits for the lock its caller of Dispose
                 // holds outlasts the join. Freeing the capture client then
                 // would pull it away from the ReleaseBuffer call that follows,
@@ -693,8 +754,7 @@ namespace DS4Windows
 
             private void ReleaseResources()
             {
-                captureClient.Dispose();
-                audioClient.Dispose();
+                client.Dispose();
                 captureEvent.Dispose();
                 stopped.Dispose();
             }

@@ -100,8 +100,8 @@ To update:
 
 Settings in `%APPDATA%\Thrum` are kept either way.
 
-A new version can need a newer VIIPER backend. From the first release after
-v0.9.0-beta.3, the installer updates the one an earlier Thrum installed (a 5 MB
+A new version can need a newer VIIPER backend. From v0.9.0-beta.4, the
+installer updates the one an earlier Thrum installed (a 5 MB
 download). After a zip update, or if that did not work, Thrum shows a notice
 with an **Update now** button.
 
@@ -158,7 +158,7 @@ for `viiper.exe` no longer exposes anything; you can still remove it in
 
 ## Status
 
-**Pre-release, version 0.9.0-beta.3.** This repository was seeded on 2026-07-25
+**Pre-release, version 0.9.0-beta.4.** This repository was seeded on 2026-07-25
 from the DS4Windows lineage.
 
 The **user-facing identity is rebranded**: the assembly and executable are
@@ -175,7 +175,7 @@ shares the VIIPER and usbip-win2 installs with Thrum while requiring a
 different usbip-win2 release, so after Thrum's setup its virtual controllers
 stop working.
 
-**Releases are pre-releases**, currently `v0.9.0-beta.3`. Each is
+**Releases are pre-releases**, currently `v0.9.0-beta.4`. Each is
 self-contained win-x64, so it does **not** need the .NET Desktop Runtime
 installed. From v0.9.0-beta.3 each release has an installer beside the
 portable zip (see [Install](#install)); v0.9.0-beta.1 and v0.9.0-beta.2 were
@@ -287,5 +287,5 @@ Thrum is licensed under the **GNU General Public License, version 3 or later**
 (GPL-3.0-or-later). The complete license text is in [`COPYING`](COPYING).
 
 The corresponding source for any Thrum build is this repository at the release
-tag that produced it — for the current release, tag `v0.9.0-beta.3`. For a
+tag that produced it — for the current release, tag `v0.9.0-beta.4`. For a
 build you made yourself, it is this repository at the commit you built.

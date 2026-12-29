@@ -1,4 +1,14 @@
-# Release readiness — Thrum 0.9.0-beta.3
+# Release readiness — Thrum 0.9.0-beta.4
+
+## 0.9.0-beta.4 (2026-12-29)
+
+Released on the owner's decision before the checks with a controller and in the
+VM below were done; the [release notes](docs/release-notes/v0.9.0-beta.4.md)
+say so. Checked on the packaged build: it starts with a copy of settings in
+daily use, all ten pages open, no warnings in the log, clean exit (no
+controller, a stand-in for the backend). Installer: a per-user beta.3 upgraded
+to beta.4 under a test AppId; every file replaced, an obsolete one removed, a
+file added by hand kept, clean uninstall. Build 0 warnings, 1,633 tests pass.
 
 ## Beta 3 review (2026-12-28)
 

@@ -1,12 +1,12 @@
 # Handoff — state of Thrum as of 2026-08-11
 
-> **Newer than the text below (2026-12-28).** 0.9.0-beta.3 is released
-> (`ab439f4`). The fixes from its review are on the branch `fix/beta3-review`,
-> not in a release: 1,558 tests pass, 0 warnings, not yet tried on a controller.
+> **Newer than the text below (2026-12-29).** `main` is 0.9.0-beta.4: the
+> beta 3 review fixes, the faster VIIPER backend and the October fixes. 1,633
+> tests pass, 0 warnings; the final build has not been tried on a controller.
 > Start with the top of [`RELEASE-READINESS.md`](../../RELEASE-READINESS.md)
 > (what to check, what needs the owner) and
 > [`CHANGES-REVIEW.md`](../../CHANGES-REVIEW.md#beta-3-review-2026-12-28) (what
-> changed). The virtual-controller connect time waits for a VIIPER fork release.
+> changed).
 
 Written for whoever picks this project up next. It says what is true now, what
 is *not* true despite appearing so, and which mistakes this project has already

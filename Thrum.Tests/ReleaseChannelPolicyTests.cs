@@ -78,6 +78,29 @@ namespace DS4WindowsTests
         }
 
         [TestMethod]
+        public void ABeta4InstallIsOfferedBeta5AndBeta5IsUpToDate()
+        {
+            const string feed = @"[
+                {""tag_name"": ""v0.9.0-beta.5"", ""prerelease"": true, ""draft"": false, ""published_at"": ""2027-01-01T18:00:00Z""},
+                {""tag_name"": ""v0.9.0-beta.4"", ""prerelease"": true, ""draft"": false, ""published_at"": ""2026-12-29T17:18:02Z""},
+                {""tag_name"": ""v0.9.0-beta.3"", ""prerelease"": true, ""draft"": false, ""published_at"": ""2026-12-08T03:59:24Z""}]";
+            const string beta4 = "0.9.0-beta.4 (base: hbashton DS4Windows 4.0.2.1 @ 5d2724a)";
+            const string beta5 = "0.9.0-beta.5 (base: hbashton DS4Windows 4.0.2.1 @ 5d2724a)";
+            GithubRelease offered = ReleaseChannelPolicy.SelectPreferredRelease(
+                System.Text.Json.JsonSerializer.Deserialize<GithubRelease[]>(feed),
+                currentBuildIsPrerelease: true);
+
+            Assert.AreEqual("v0.9.0-beta.5", offered.TagName);
+            Assert.IsTrue(ReleaseChannelPolicy.ShouldUpdate(
+                offered, beta4, true, installedReleaseTag: "v0.9.0-beta.4"));
+            Assert.IsTrue(ReleaseChannelPolicy.ShouldUpdate(
+                offered, beta4, true, installedReleaseTag: null));
+            Assert.IsFalse(ReleaseChannelPolicy.ShouldUpdate(
+                offered, beta5, true, installedReleaseTag: "v0.9.0-beta.5"));
+            Assert.IsTrue(ReleaseChannelPolicy.IsSameRelease(beta5, offered.TagName));
+        }
+
+        [TestMethod]
         public void ADraftBeta3IsNotOfferedBeforeItIsPublished()
         {
             // The release workflow starts from a saved draft and publishes it

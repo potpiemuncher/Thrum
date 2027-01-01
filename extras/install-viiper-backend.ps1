@@ -876,10 +876,16 @@ function Start-AndVerifyViiper([string]$viiperPath, [hashtable]$pins) {
     # start is as administrator.
     $verified = Open-VerifiedFile $viiperPath $pins['viiper.payload.sha256']
     try {
-        Start-Process -FilePath $viiperPath -ArgumentList $serverArgs `
-            -WindowStyle Hidden | Out-Null
+        $server = Start-Process -FilePath $viiperPath -ArgumentList $serverArgs `
+            -WindowStyle Hidden -PassThru
     }
     finally { $verified.Dispose() }
+
+    # Thrum goes on using this backend, so it gets the priority that Thrum gives
+    # the ones it starts itself (ViiperSetupManager.RaisePriority).
+    try { $server.PriorityClass = 'High' }
+    catch { Write-Verbose "The backend stays at normal priority: $_" }
+
     for ($attempt = 0; $attempt -lt 10; $attempt++) {
         Start-Sleep -Milliseconds 500
         if (Test-ViiperApi) { return $true }

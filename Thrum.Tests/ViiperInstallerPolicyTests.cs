@@ -26,10 +26,10 @@ public class ViiperInstallerPolicyTests
         "81F426741F7EE2ED991FEBE24A22DACA8400B6AE2F171054E3FB404897E15D39";
 
     private const string PinnedViiperArchiveDigest =
-        "A00607846AF27DCB17B5E812A2BD103E3379DDB092C0FD5E113B3D72E1B908D8";
+        "39B3596BEDD95E21494F116168920F6F28C97DCD1AB3580100D6FBB09B563723";
 
     private const string PinnedViiperPayloadDigest =
-        "171F944A7D41E18D3D1E1F796B3D858D3639172C697C57F1DB5AF52C91970DF9";
+        "C14BB753F92FEBE1A738A1B489D86FB6B7B82AAAE033E2BC1823CAE75F7EEE0F";
 
     private const string PinnedSigner = "Cloudyne Systems (Scheibling Consulting AB)";
 
@@ -64,15 +64,15 @@ public class ViiperInstallerPolicyTests
     public void TheViiperPinIsAnExactAssetAndNotAReleaseQuery()
     {
         ViiperPinnedDownload pin = ViiperInstallerPins.ViiperBackend;
-        Assert.AreEqual("v0.1.2-usbip0980.3", pin.ReleaseLabel);
+        Assert.AreEqual("v0.1.2-usbip0980.4", pin.ReleaseLabel);
         Assert.AreEqual("viiper-windows-amd64.zip", pin.FileName);
-        Assert.AreEqual(4824625L, pin.SizeInBytes);
+        Assert.AreEqual(4824701L, pin.SizeInBytes);
         Assert.AreEqual(PinnedViiperArchiveDigest, pin.Sha256);
         // The project's own fork build: upstream v0.1.2 plus the usbip-win2
         // 0.9.8.0 delta. An exact tagged asset, never a "latest" query.
         Assert.AreEqual(
             "https://github.com/potpiemuncher/VIIPER/releases/download/" +
-                "thrum-v0.1.2-usbip0980.3/viiper-windows-amd64.zip",
+                "thrum-v0.1.2-usbip0980.4/viiper-windows-amd64.zip",
             pin.Url);
 
         Assert.IsNotNull(pin.ExtractedPayload);
@@ -94,7 +94,7 @@ public class ViiperInstallerPolicyTests
         Assert.AreEqual(
             ViiperInstallerPins.ViiperBackendExpectedEmbeddedVersionStamp,
             ViiperInstallerPins.ViiperBackend.ExpectedEmbeddedVersionStamp);
-        Assert.AreEqual("v0.1.2-usbip0980.3 (08b42c8)",
+        Assert.AreEqual("v0.1.2-usbip0980.4 (a9add5f)",
             ViiperInstallerPins.ViiperBackend.ExpectedEmbeddedVersionStamp);
     }
 

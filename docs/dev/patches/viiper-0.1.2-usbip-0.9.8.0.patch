@@ -1,7 +1,7 @@
 From a80333ab764555cbe08d4ca3c4e658e729cfb5ad Mon Sep 17 00:00:00 2001
 From: potpiemuncher <potpiemuncher@users.noreply.github.com>
 Date: Wed, 9 Sep 2026 20:47:11 -0500
-Subject: [PATCH 1/4] Accept usbip-win2 0.9.8.0: version gate and
+Subject: [PATCH 1/5] Accept usbip-win2 0.9.8.0: version gate and
  plugin_hardware ABI
 
 usbip-win2 0.9.8.0 (tag v.0.9.8.0) extends vhci::ioctl::plugin_hardware
@@ -133,7 +133,7 @@ index 4e4dae8..27aa6c7 100644
 From c4ff272008d54325542262f621ebc917766b147e Mon Sep 17 00:00:00 2001
 From: potpiemuncher <potpiemuncher@users.noreply.github.com>
 Date: Wed, 9 Sep 2026 21:18:08 -0500
-Subject: [PATCH 2/4] Match MSVC base-subobject padding in plugin_hardware
+Subject: [PATCH 2/5] Match MSVC base-subobject padding in plugin_hardware
  (1120 bytes)
 
 MSVC pads the imported_device_location base to its full sizeof (1096),
@@ -193,7 +193,7 @@ index 27aa6c7..6efb835 100644
 From 34cb611958922530b44c077ad47e09c4f591b020 Mon Sep 17 00:00:00 2001
 From: potpiemuncher <146048482+potpiemuncher@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 17:21:01 -0500
-Subject: [PATCH 3/4] Attach over 127.0.0.1 instead of the name localhost
+Subject: [PATCH 3/5] Attach over 127.0.0.1 instead of the name localhost
 
 The driver resolves the host itself, and Windows returns ::1 first for
 localhost. Thrum now starts the backend listening on 127.0.0.1 only, so
@@ -305,7 +305,7 @@ index 6efb835..9e151ac 100644
 From 08b42c8f4c017ae7a27a1499d28c0d31f03ff845 Mon Sep 17 00:00:00 2001
 From: potpiemuncher <146048482+potpiemuncher@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 18:55:32 -0500
-Subject: [PATCH 4/4] End attach attempts that earlier builds left under localhost
+Subject: [PATCH 4/5] End attach attempts that earlier builds left under localhost
 
 When a server goes away, usbip-win2 keeps trying to attach its devices
 again, first after 30 seconds. A successful attach ends those attempts only
@@ -450,6 +450,283 @@ index 9e151ac..59743d9 100644
  func TestNativeAutoAttachResultCarriesExactPort(t *testing.T) {
  	got := AutoAttachResult{
  		USBIPPort: 7,
+-- 
+2.53.0.windows.2
+
+From a9add5f1f8071672bc076ac262b1e831c4632dcb Mon Sep 17 00:00:00 2001
+From: potpiemuncher <146048482+potpiemuncher@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 11:33:17 -0500
+Subject: [PATCH 5/5] Keep ISO OUT on its clock when a wake-up is late
+
+A wake-up one interval late moved the endpoint's clock for good. For ISO
+OUT that interval is 1 ms while a URB holds 10 ms, and the host plays the
+stream at the speed of these completions, so on a PC busy with a game the
+audio for the controller ran 4 to 17% slow and its speaker ran dry several
+times a second.
+
+An ISO-OUT worker with queued work now completes late URBs back to back
+until it is on its planned clock again, up to 50 ms; past that it
+re-anchors as before. Interrupt IN, ISO IN and an idle ISO-OUT endpoint
+keep the one-interval rule.
+
+Real timers, 16 busy threads, 12 s: 28.4% of the audio missing before,
+0.05% after.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ internal/server/usb/SCHEDULING.md             |  26 +++--
+ internal/server/usb/endpoint_scheduler.go     |  35 ++++--
+ .../server/usb/endpoint_scheduler_test.go     | 103 ++++++++++++++++++
+ 3 files changed, 149 insertions(+), 15 deletions(-)
+
+diff --git a/internal/server/usb/SCHEDULING.md b/internal/server/usb/SCHEDULING.md
+index 9a4e162..f2bd6f2 100644
+--- a/internal/server/usb/SCHEDULING.md
++++ b/internal/server/usb/SCHEDULING.md
+@@ -30,16 +30,26 @@ on the connection-wide worker map lock used by diagnostics and lifecycle work.
+ ## Clock and generation ownership
+ 
+ An endpoint worker reserves every job against its absolute cursor when the job
+-is admitted. Ordinary sub-interval lateness preserves that phase. Lateness of
+-at least one complete interval re-anchors the current service opportunity to
+-the current monotonic time and moves later reservations with it; expired slots
+-are never replayed as a burst. Socket completion time never updates an endpoint
+-cursor.
++is admitted. Ordinary sub-interval lateness preserves that phase. On interrupt
++IN and ISO IN, lateness of at least one complete interval re-anchors the current
++service opportunity to the current monotonic time and moves later reservations
++with it; expired slots are never replayed as a burst. Socket completion time
++never updates an endpoint cursor.
++
++ISO OUT keeps its planned clock for longer. The host takes its playback rate
++from these completions, so every re-anchor is audio the controller never gets.
++One interval is 1 ms while one URB holds 10 ms, and on a PC busy with a game a
++timer is often 1 to 10 ms late: with the one-interval rule the endpoint ran 4 to
++17% slow and the controller speaker kept running dry (measured 2026-12-31). An
++ISO-OUT worker with queued work therefore completes late URBs back to back until
++it is on its planned clock again. Past `isoOutCatchUpLimit` (50 ms) it
++re-anchors, which bounds the burst to what clients can queue. An idle ISO-OUT
++endpoint has nothing to catch up on and keeps the one-interval rule.
+ 
+ The reusable timer's actual wake time is checked again before service. If the
+-timer itself is delivered one full interval late, the worker re-anchors before
+-selecting state and shifts later reservations. This prevents expired URBs from
+-being replayed back-to-back after scheduler jitter.
++timer itself is delivered later than the endpoint's limit, the worker re-anchors
++before selecting state and shifts later reservations. This prevents expired URBs
++from being replayed back-to-back after scheduler jitter.
+ 
+ Unlink removes a queued job, compacts later reservations, and reports
+ `-ECONNRESET`. Once a response has claimed serialized send ownership, unlink
+diff --git a/internal/server/usb/endpoint_scheduler.go b/internal/server/usb/endpoint_scheduler.go
+index efead96..a6231c1 100644
+--- a/internal/server/usb/endpoint_scheduler.go
++++ b/internal/server/usb/endpoint_scheduler.go
+@@ -18,6 +18,13 @@ const (
+ 	preallocatedIsoPacketCount = 32
+ 	errNoSpace                 = -28 // -ENOSPC
+ 	maximumTransferSize        = 16 * 1024 * 1024
++
++	// isoOutCatchUpLimit is how far an ISO-OUT worker may fall behind its
++	// absolute clock and still make the time up. The host derives its playback
++	// rate from these completions, so time given away here is audio the
++	// controller never receives. Clients queue as few as 8 blocks of 10 ms;
++	// the limit keeps a catch-up burst well inside that.
++	isoOutCatchUpLimit = 50 * time.Millisecond
+ )
+ 
+ type endpointWorkerKind uint8
+@@ -191,6 +198,10 @@ type endpointWorker struct {
+ 	fail      func(error)
+ 	clock     endpointClock
+ 
++	// reanchorAfter is the lateness at which the worker gives up its planned
++	// clock and restarts it at the current time.
++	reanchorAfter time.Duration
++
+ 	mu         sync.Mutex
+ 	slots      [endpointQueueCapacity]endpointJob
+ 	order      [endpointQueueCapacity]int
+@@ -292,6 +303,10 @@ func newEndpointWorkerWithClock(
+ 		wake:       make(chan struct{}, 1),
+ 		done:       make(chan struct{}),
+ 	}
++	w.reanchorAfter = interval
++	if kind == isoOutWorker {
++		w.reanchorAfter = max(interval, isoOutCatchUpLimit)
++	}
+ 	for i := range w.free {
+ 		w.free[i] = len(w.free) - 1 - i
+ 	}
+@@ -384,7 +399,12 @@ func (w *endpointWorker) enqueueWithGeneration(
+ 	}
+ 	job.duration = duration
+ 	start := w.cursor
+-	if start.IsZero() || (w.interval > 0 && now.Sub(start) >= w.interval) {
++	reanchorAfter := w.reanchorAfter
++	if w.inFlight < 0 && w.orderCount == 0 {
++		// An idle endpoint has nothing to catch up on: its next job starts now.
++		reanchorAfter = w.interval
++	}
++	if start.IsZero() || now.Sub(start) >= reanchorAfter {
+ 		start = now
+ 	}
+ 	job.serviceAt = start
+@@ -518,7 +538,7 @@ func (w *endpointWorker) reflowQueueFromPositionLocked(
+ 	anchor time.Time,
+ 	now time.Time,
+ ) {
+-	if w.interval > 0 && now.Sub(anchor) >= w.interval {
++	if now.Sub(anchor) >= w.reanchorAfter {
+ 		anchor = now
+ 	}
+ 	for i := position; i < w.orderCount; i++ {
+@@ -602,8 +622,9 @@ func (w *endpointWorker) beginSideEffect(idx int) bool {
+ 
+ // phaseDeadline returns the absolute service deadline for a job phase. A
+ // phase is one interrupt opportunity, one ISO packet slot, or the ISO URB's
+-// completion boundary. Ordinary sub-interval jitter keeps the planned clock;
+-// lateness of a complete interval re-anchors this and all later reservations.
++// completion boundary. Lateness below reanchorAfter keeps the planned clock;
++// anything more re-anchors this and all later reservations. That limit is one
++// interval, except for ISO OUT, which first catches up to isoOutCatchUpLimit.
+ func (w *endpointWorker) phaseDeadline(idx, phase int, now time.Time) (time.Time, bool) {
+ 	w.mu.Lock()
+ 	defer w.mu.Unlock()
+@@ -618,7 +639,7 @@ func (w *endpointWorker) phaseDeadline(idx, phase int, now time.Time) (time.Time
+ 	if lateness := now.Sub(deadline); lateness > 0 {
+ 		w.telemetry.lateness.record(lateness)
+ 	}
+-	if w.interval > 0 && now.Sub(deadline) >= w.interval {
++	if now.Sub(deadline) >= w.reanchorAfter {
+ 		shift := now.Sub(deadline)
+ 		job.serviceAt = job.serviceAt.Add(shift)
+ 		job.serviceEnd = job.serviceEnd.Add(shift)
+@@ -654,8 +675,8 @@ func (w *endpointWorker) waitForPhase(timer *time.Timer, idx, phase int) bool {
+ 			continue
+ 		case endpointWaitDeadline:
+ 			// Timer delivery itself may be delayed by scheduler jitter. Re-evaluate
+-			// against the actual wake time so a delay of one complete interval
+-			// re-anchors later reservations instead of replaying an expired slot.
++			// against the actual wake time so a delay past reanchorAfter moves
++			// later reservations instead of replaying expired slots.
+ 			wokeAt := w.clock.Now()
+ 			adjusted, active := w.phaseDeadline(idx, phase, wokeAt)
+ 			if !active {
+diff --git a/internal/server/usb/endpoint_scheduler_test.go b/internal/server/usb/endpoint_scheduler_test.go
+index c78d0b4..2e9900a 100644
+--- a/internal/server/usb/endpoint_scheduler_test.go
++++ b/internal/server/usb/endpoint_scheduler_test.go
+@@ -517,6 +517,109 @@ func TestEndpointWorkerAbsoluteCursorAndLateReanchor(t *testing.T) {
+ 	w.mu.Unlock()
+ }
+ 
++// newStoppedIsoOutWorker returns a worker whose goroutine has ended, so a test
++// can drive its clock and queue directly.
++func newStoppedIsoOutWorker() *endpointWorker {
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	device := &schedulerTestDevice{desc: testCompositeDescriptor()}
++	w := newEndpointWorker(
++		ctx, device, 1, usbip.DirOut, isoOutWorker, time.Millisecond,
++		192, newResponseWriter(bytes.NewBuffer(nil), nil), func(error) {},
++	)
++	<-w.done
++	return w
++}
++
++func TestIsoOutKeepsItsClockUntilTheCatchUpLimit(t *testing.T) {
++	const urb = 10 * time.Millisecond
++	packets := make([]usbip.IsoPacketDescriptor, 10)
++	base := time.Unix(110, 0)
++	w := newStoppedIsoOutWorker()
++	for seq := uint32(1); seq <= 3; seq++ {
++		require.True(t, w.enqueue(seq, 0, nil, packets, base))
++	}
++	first := w.claimNext()
++	nextStart := func() time.Time {
++		w.mu.Lock()
++		defer w.mu.Unlock()
++		return w.slots[w.order[w.orderHead]].serviceAt
++	}
++
++	late := base.Add(urb + isoOutCatchUpLimit - time.Microsecond)
++	deadline, active := w.phaseDeadline(first, len(packets), late)
++	require.True(t, active)
++	require.Equal(t, base.Add(urb), deadline)
++	require.Equal(t, base.Add(urb), nextStart(),
++		"time lost to a late wake-up must be made up, not taken from the audio")
++	require.Zero(t, w.telemetry.reanchored.Load())
++
++	late = base.Add(urb + isoOutCatchUpLimit)
++	deadline, active = w.phaseDeadline(first, len(packets), late)
++	require.True(t, active)
++	require.Equal(t, late, deadline)
++	require.Equal(t, late, nextStart(), "past the limit the clock restarts")
++	require.Equal(t, uint64(1), w.telemetry.reanchored.Load())
++}
++
++func TestIsoOutAdmissionCatchesUpOnlyWhileBusy(t *testing.T) {
++	const urb = 10 * time.Millisecond
++	packets := make([]usbip.IsoPacketDescriptor, 10)
++	base := time.Unix(120, 0)
++	late := base.Add(urb + 5*time.Millisecond)
++
++	w := newStoppedIsoOutWorker()
++	require.True(t, w.enqueue(1, 0, nil, packets, base))
++	first := w.claimNext()
++	require.True(t, w.enqueue(2, 0, nil, packets, late))
++	w.finishCurrent(first, true)
++	require.Equal(t, base.Add(urb), w.slots[w.claimNext()].serviceAt,
++		"a job that follows unfinished work continues its clock")
++
++	w = newStoppedIsoOutWorker()
++	require.True(t, w.enqueue(1, 0, nil, packets, base))
++	w.finishCurrent(w.claimNext(), true)
++	require.True(t, w.enqueue(2, 0, nil, packets, late))
++	require.Equal(t, late, w.slots[w.claimNext()].serviceAt,
++		"an idle endpoint must not start in the past")
++}
++
++// A game keeps every timer a few milliseconds late. The completions must still
++// average one URB per 10 ms, or the host plays the stream too slowly.
++func TestIsoOutKeepsRealTimeWhenEveryWakeIsLate(t *testing.T) {
++	const (
++		urb      = 10 * time.Millisecond
++		lateness = 3 * time.Millisecond
++		urbs     = 30
++	)
++	base := time.Unix(130, 0)
++	clock := newFakeEndpointClock(base)
++	device := &schedulerTestDevice{desc: testCompositeDescriptor()}
++	recorder := newRecordingWriter()
++	ctx, cancel := context.WithCancel(context.Background())
++	worker := newEndpointWorkerWithClock(
++		ctx, device, 1, usbip.DirOut, isoOutWorker, time.Millisecond,
++		192, newResponseWriter(recorder, nil), func(error) {}, clock,
++	)
++	defer func() {
++		cancel()
++		worker.signal()
++		<-worker.done
++	}()
++
++	packets := make([]usbip.IsoPacketDescriptor, 10)
++	for seq := uint32(1); seq <= urbs; seq++ {
++		require.True(t, worker.enqueue(seq, 0, nil, packets, base))
++	}
++	for done := 1; done <= urbs; done++ {
++		planned := base.Add(time.Duration(done) * urb)
++		clock.waitForDeadline(t, planned)
++		clock.set(planned.Add(lateness), true)
++		recorder.waitForWrites(t, done)
++	}
++	require.Zero(t, worker.telemetry.reanchored.Load())
++}
++
+ func TestInterruptWorkerFakeClockServicesOneUrbPerAbsoluteOpportunity(t *testing.T) {
+ 	base := time.Unix(150, 0)
+ 	clock := newFakeEndpointClock(base)
 -- 
 2.53.0.windows.2
 

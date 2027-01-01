@@ -302,7 +302,7 @@ namespace DS4Windows
         /// <summary>
         /// VIIPER v0.1.2 plus this project's usbip-win2 0.9.8.0 delta, built
         /// and published by GitHub Actions on the project's own fork
-        /// (<c>potpiemuncher/VIIPER</c>, tag <c>thrum-v0.1.2-usbip0980.3</c>).
+        /// (<c>potpiemuncher/VIIPER</c>, tag <c>thrum-v0.1.2-usbip0980.4</c>).
         /// The framed audio/haptics protocol is upstream v0.1.2's, unchanged.
         /// Its published asset is a zip, so the archive and its executable
         /// payload carry separate, mandatory pins.
@@ -310,12 +310,14 @@ namespace DS4Windows
         /// <para>Why a fork build: upstream v0.1.2 (and every later upstream
         /// tag as of 2026-09-19) refuses to start unless <c>usbip --version</c>
         /// prints exactly <c>0.9.7.7</c>, and its native attach sends that
-        /// release's 1100-byte <c>plugin_hardware</c>. The fork changes three
+        /// release's 1100-byte <c>plugin_hardware</c>. The fork changes four
         /// things and nothing else: the prerequisite accepts 0.9.8.0, the
-        /// attach IOCTL uses 0.9.8.0's 1120-byte layout, and it attaches to
+        /// attach IOCTL uses 0.9.8.0's 1120-byte layout, it attaches to
         /// 127.0.0.1 instead of <c>localhost</c> (which cost two seconds per
         /// device) after ending the attach attempts an earlier build left in
-        /// the driver under that name. The workflow mirrors
+        /// the driver under that name, and its ISO-OUT clock catches up after
+        /// a late wake-up instead of slowing down for good (choppy controller
+        /// speaker in a busy game). The workflow mirrors
         /// upstream's windows/amd64 build leg step for step. VIIPER is
         /// GPL-3.0; the exact source is the tag and the source archive
         /// attached to the same release.</para>
@@ -330,13 +332,13 @@ namespace DS4Windows
         public static ViiperPinnedDownload ViiperBackend { get; } =
             new ViiperPinnedDownload(
                 component: ViiperInstallerComponent.ViiperBackend,
-                releaseLabel: "v0.1.2-usbip0980.3",
+                releaseLabel: "v0.1.2-usbip0980.4",
                 fileName: "viiper-windows-amd64.zip",
                 url: "https://github.com/potpiemuncher/VIIPER/releases/download/" +
-                    "thrum-v0.1.2-usbip0980.3/viiper-windows-amd64.zip",
+                    "thrum-v0.1.2-usbip0980.4/viiper-windows-amd64.zip",
                 sha256:
-                    "A00607846AF27DCB17B5E812A2BD103E3379DDB092C0FD5E113B3D72E1B908D8",
-                sizeInBytes: 4824625L,
+                    "39B3596BEDD95E21494F116168920F6F28C97DCD1AB3580100D6FBB09B563723",
+                sizeInBytes: 4824701L,
                 requireAuthenticode: false,
                 expectedSignerCommonName: null,
                 digestProvenance:
@@ -349,7 +351,8 @@ namespace DS4Windows
                     "Unsigned. hbashton/VIIPER v0.1.2 (f5d097b) plus this " +
                     "project's commits: accept usbip-win2 0.9.8.0, match its " +
                     "1120-byte plugin_hardware layout, attach over 127.0.0.1, " +
-                    "end the attach attempts of earlier builds, and the build " +
+                    "end the attach attempts of earlier builds, keep the " +
+                    "ISO-OUT clock when a wake-up is late, and the build " +
                     "workflow. It " +
                     "requires usbip-win2 0.9.8.0 exactly and refuses to start " +
                     "on 0.9.7.x, which is why these two pins form a coherent " +
@@ -358,7 +361,7 @@ namespace DS4Windows
                 extractedPayload: new ViiperPinnedPayload(
                     fileName: "viiper.exe",
                     sha256:
-                        "171F944A7D41E18D3D1E1F796B3D858D3639172C697C57F1DB5AF52C91970DF9",
+                        "C14BB753F92FEBE1A738A1B489D86FB6B7B82AAAE033E2BC1823CAE75F7EEE0F",
                     sizeInBytes: 11442688L),
                 expectedEmbeddedVersionStamp:
                     ViiperBackendExpectedEmbeddedVersionStamp);
@@ -369,7 +372,7 @@ namespace DS4Windows
         /// validation continues to use the two digests.
         /// </summary>
         public const string ViiperBackendExpectedEmbeddedVersionStamp =
-            "v0.1.2-usbip0980.3 (08b42c8)";
+            "v0.1.2-usbip0980.4 (a9add5f)";
 
         /// <summary>
         /// Every backend executable this project pinned or published before
@@ -396,6 +399,8 @@ namespace DS4Windows
                 // Published, never pinned.
                 new ViiperEarlierBackend("v0.1.2-usbip0980.2",
                     "5DC53B10B310E588B5B933094ACC174EEC4D822DAF088791583BA97DFBD10E28"),
+                new ViiperEarlierBackend("v0.1.2-usbip0980.3",
+                    "171F944A7D41E18D3D1E1F796B3D858D3639172C697C57F1DB5AF52C91970DF9"),
             };
 
         public static IReadOnlyList<ViiperPinnedDownload> All { get; } =

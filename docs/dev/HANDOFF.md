@@ -1,8 +1,9 @@
 # Handoff — state of Thrum as of 2026-08-11
 
-> **Newer than the text below (2026-12-29).** `main` is 0.9.0-beta.4: the
-> beta 3 review fixes, the faster VIIPER backend and the October fixes. 1,633
-> tests pass, 0 warnings; the final build has not been tried on a controller.
+> **Newer than the text below (2027-01-01).** `main` is 0.9.0-beta.5: beta 4
+> plus the fix for choppy controller sound in a busy game (backend
+> `usbip0980.4`, high priority). 1,637 tests pass, 0 warnings; not tried on a
+> controller yet.
 > Start with the top of [`RELEASE-READINESS.md`](../../RELEASE-READINESS.md)
 > (what to check, what needs the owner) and
 > [`CHANGES-REVIEW.md`](../../CHANGES-REVIEW.md#beta-3-review-2026-12-28) (what
@@ -152,7 +153,7 @@ installer path was re-run on the new pins (see `PLAN-PROGRESS.md`, 2026-09-19).
 **What it did not unblock is upstream VIIPER**, which as of 2026-09-19 still
 refuses to start on anything but 0.9.7.7 and still sends the 0.9.7.7 attach
 layout. Thrum therefore pins its own fork build of VIIPER v0.1.2
-(`potpiemuncher/VIIPER`, tag `thrum-v0.1.2-usbip0980.3`); the why, the digests
+(`potpiemuncher/VIIPER`, tag `thrum-v0.1.2-usbip0980.4`); the why, the digests
 and the consequences are in `docs/viiper-backend-upgrade-path.md`. **Watch
 upstream VIIPER for a 0.9.8.0-capable release** — that is the event that lets
 the pin go back to an upstream asset and retires the fork. Also watch for a

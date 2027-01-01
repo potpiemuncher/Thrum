@@ -69,9 +69,10 @@ project's own VIIPER fork build.** The two move together because they must:
   `imported_device_location` base to its own size, the struct is **1120** bytes
   with `serial` at offset 1100, and the driver rejects any other length.
 - **So Thrum pins a fork build:** `potpiemuncher/VIIPER`, tag
-  `thrum-v0.1.2-usbip0980.3` — upstream `v0.1.2` (`f5d097b`) plus commits that
+  `thrum-v0.1.2-usbip0980.4` — upstream `v0.1.2` (`f5d097b`) plus commits that
   accept 0.9.8.0, match the 1120-byte layout, attach over 127.0.0.1 (see *Attach
-  over 127.0.0.1* below), and add a build workflow that mirrors
+  over 127.0.0.1* below), keep the ISO-OUT clock when a wake-up is late (see
+  *The ISO-OUT clock* below), and add a build workflow that mirrors
   upstream's windows/amd64 leg step for step (the `thrum-` tag prefix keeps
   upstream's own `v*.*.*` release workflow, which publishes client packages,
   from firing). The framed audio/haptics protocol is untouched. VIIPER is
@@ -81,21 +82,24 @@ project's own VIIPER fork build.** The two move together because they must:
 
 The two backend identities:
 
-- `viiper-windows-amd64.zip`: 4,824,625 bytes, SHA-256
-  `A00607846AF27DCB17B5E812A2BD103E3379DDB092C0FD5E113B3D72E1B908D8`
+- `viiper-windows-amd64.zip`: 4,824,701 bytes, SHA-256
+  `39B3596BEDD95E21494F116168920F6F28C97DCD1AB3580100D6FBB09B563723`
 - the extracted `viiper.exe`: 11,442,688 bytes, SHA-256
-  `171F944A7D41E18D3D1E1F796B3D858D3639172C697C57F1DB5AF52C91970DF9`,
-  stamped `v0.1.2-usbip0980.3 (08b42c8)`
+  `C14BB753F92FEBE1A738A1B489D86FB6B7B82AAAE033E2BC1823CAE75F7EEE0F`,
+  stamped `v0.1.2-usbip0980.4 (a9add5f)`
 
 Both digests are reported by the fork's workflow in `SHA256SUMS.txt` beside the
 asset and were recomputed locally from the downloaded release asset on
-2026-12-28; the executable was hashed independently after extraction. The
+2027-01-01; the executable was hashed independently after extraction. The
 archive contains exactly `viiper.exe` and `licenses.txt`, as upstream's does.
-The published binary was then run on a physical machine with 0.9.8.0:
+The published binary was started on a physical machine with 0.9.8.0 and answers
+on its API; no virtual device was attached to it yet. Its predecessor
+`usbip0980.3`, which attaches the same way, was run there in full:
 `xbox360`, `dualsensegamepadv5`, `dualsenseedgegamepadv5` and `ns2pro` attached
 through the native IOCTL in 1.6 to 15.8 ms, and the upgrade test below kept one
-import. Not run on this build: the audio personas, `dualshock4`, and Thrum's
-setup.
+import. It has also carried the audio of a virtual DualSense in play, which is
+where the late clock below was found. Not run on this build: any virtual device,
+and Thrum's setup.
 
 ### Attach over 127.0.0.1
 
@@ -123,6 +127,20 @@ backend was stopped, the driver imported the same controller a second time.
 `usbip0980.3` first ends the attempts left under `localhost`, and the same test
 kept one import. `usbip.exe attach --stop` cannot do this on 0.9.8.0: it always
 fails with "The parameter is incorrect".
+
+### The ISO-OUT clock
+
+Windows plays the audio of a virtual controller at the speed at which the backend
+completes its ISO-OUT transfers. Up to `usbip0980.3` a wake-up one interval (1 ms)
+late moved that clock for good. While a game kept the CPU busy the stream ran 4 to
+17 % slow, more than Thrum corrects (0.8 %), and the controller's speaker ran dry
+several times per second.
+
+`usbip0980.4` keeps the planned clock and completes late transfers back to back,
+up to 50 ms; past that it starts again from the current time. The limit is below
+the 80 ms of sound Thrum queues for the speaker. Real timers, 16 busy threads,
+12 s: 28.4 % of the audio missing with the old rule, 0.05 % with the new one.
+Thrum also starts the backend at high priority, which makes late wake-ups rare.
 
 **Consequences worth knowing before touching either pin again:**
 
@@ -168,7 +186,10 @@ changes nothing and names Install / Repair.
 **When the pin moves, put the replaced one on `EarlierViiperBackends`.** A test
 fails until that is done.
 
-Earlier pins, for the record. 2026-09-19 to 2026-12-28: fork build
+Earlier pins, for the record. 2026-12-28 to 2027-01-01: fork build
+`thrum-v0.1.2-usbip0980.3`, `viiper-windows-amd64.zip` 4,824,625 bytes SHA-256
+`A0060784…B908D8`, `viiper.exe` SHA-256 `171F944A…970DF9`, with usbip-win2
+0.9.8.0. 2026-09-19 to 2026-12-28: fork build
 `thrum-v0.1.2-usbip0980.1`, `viiper-windows-amd64.zip` 4,809,446 bytes SHA-256
 `C2EFAF1E…EB97A8`, `viiper.exe` SHA-256 `87705010…4EB145`, with usbip-win2
 0.9.8.0. 2026-09-06 to 2026-09-19: upstream VIIPER

@@ -5176,3 +5176,33 @@ Not tried live: reconnecting a Bluetooth controller while a virtual one is being
 plugged in, and the Auto Profiles page after a failed search.
 
 Suite: **1632 passed / 0 failed** (x64 Release, no filter).
+
+## 2026-12-31 — Choppy controller speaker in a busy game
+
+Reported with GTA 6 on beta 4 (DualSense over Bluetooth, Native PS5 mode), the
+first game here that sends speaker sound. Origin: the backend's ISO-OUT clock, not
+Bluetooth: `speakerWriteFailures=0`, while `captureInputFrames` rose by 40,000 to
+46,000 per second instead of 48,000 as soon as the game was busy.
+
+Mechanism: a backend wake-up that is one interval (1 ms) late moves the endpoint's
+clock for good, and Windows plays the stream at the speed of that clock. Read from
+the backend's own counters over 60 s of play: 90.9 blocks of 10 ms per second,
+5.47 s of audio missing, 1,585 moves of the clock. Thrum corrects a drift of 0.8 %,
+so the speaker ran dry about 6 times per second.
+
+- `ViiperSetupManager.RaisePriority` and the setup script start the backend at high
+  priority. Tried by hand in the same session, the game as busy as before: 10.7 %
+  of the audio missing before, 0.3 % after; 2 dropouts in about 90 s of sound.
+- The backend itself catches up to 50 ms: fork release `thrum-v0.1.2-usbip0980.4`
+  (`a9add5f`), now the pin. Real timers, 16 busy threads, 12 s: 28.4 % of the audio
+  missing with the old rule, 0.05 % with the new one. `usbip0980.3` is on
+  `EarlierViiperBackends`, so beta 4 installations are updated.
+- Version 0.9.0-beta.5. Released on the owner's decision before a test with a
+  controller.
+
+Negative controls: without the two priority lines, both start tests report Normal;
+with the old clock rule, all three new backend tests fail.
+Not tried with a controller: the new backend, and a backend started by this version
+of Thrum.
+
+Suite: **1637 passed / 0 failed** (x64 Release, no filter), from 1633.

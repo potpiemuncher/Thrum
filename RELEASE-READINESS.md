@@ -1,4 +1,13 @@
-# Release readiness — Thrum 0.9.0-beta.4
+# Release readiness — Thrum 0.9.0-beta.5
+
+## 0.9.0-beta.5 (2027-01-01)
+
+A fix for choppy sound from the controller's speaker in a busy game: backend
+`usbip0980.4`, started at high priority. Released on the owner's decision before a
+test with a controller; the [release notes](docs/release-notes/v0.9.0-beta.5.md)
+say so. To check first: a demanding game with speaker sound over Bluetooth in
+Native PS5 mode, for some minutes, without gaps. Build 0 warnings, 1,637 tests
+pass. The checks listed under beta 4 and the beta 3 review are still open.
 
 ## 0.9.0-beta.4 (2026-12-29)
 
@@ -42,7 +51,7 @@ rights was run.
 1. Kill `viiper.exe` with two controllers, one of them permanent: both come
    back within about five seconds, without duplicates.
 2. VIIPER setup: fresh, repair and upgrade, with the new backend build
-   `v0.1.2-usbip0980.3`; upgrade once with a virtual controller connected, and
+   `v0.1.2-usbip0980.4`; upgrade once with a virtual controller connected, and
    it is still there only once a minute later. The folder
    `C:\ProgramData\Thrum-VIIPER-Setup-*` is closed to users and gone afterwards.
 3. Installer upgrade over beta.3; a custom exe name in a per-user installation.
